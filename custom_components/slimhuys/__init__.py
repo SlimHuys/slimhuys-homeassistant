@@ -18,6 +18,7 @@ from homeassistant.helpers.event import (
     async_call_later,
     async_track_state_change_event,
     async_track_time_interval,
+    async_track_utc_time_change,
 )
 from homeassistant.util import dt as dt_util
 
@@ -115,6 +116,7 @@ from .const import (
     SOLAR_POWER_STALE_SECONDS,
 )
 from .coordinator import SlimHuysCoordinator
+from .poll_schedule import POLL_MINUTES, poll_offset_seconds
 from .live_coordinator import SlimHuysLiveCoordinator
 from .p1_sensors import sum_registers
 from .usage_coordinator import SlimHuysUsageCoordinator
@@ -239,6 +241,21 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
 
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
     entry.async_on_unload(entry.add_update_listener(_async_options_updated))
+
+    # Prijzen ophalen op :00, :05, … (+ vaste offset per installatie), zodat
+    # elke kwartierwissel direct een nieuwe `huidige_prijs` oplevert.
+    @callback
+    def _price_tick(_now) -> None:
+        hass.async_create_task(coordinator.async_request_refresh())
+
+    entry.async_on_unload(
+        async_track_utc_time_change(
+            hass,
+            _price_tick,
+            minute=list(POLL_MINUTES),
+            second=poll_offset_seconds(entry.entry_id),
+        )
+    )
 
     if live_coordinator is not None:
         await live_coordinator.async_start()

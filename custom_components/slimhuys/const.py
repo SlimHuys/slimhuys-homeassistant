@@ -18,8 +18,7 @@ def _read_manifest_version() -> str:
 
 VERSION = _read_manifest_version()
 
-# How often we poll the SlimHuys API for fresh prices.
-SCAN_INTERVAL = timedelta(minutes=5)
+# Prijzen worden op vaste klokminuten opgehaald: zie poll_schedule.py.
 
 # Idem voor `/v1/me/usage/current` (dagtotalen + dagkosten). De API rekent
 # het `today`-blok per kwartier af, dus vaker pollen levert geen nieuwe

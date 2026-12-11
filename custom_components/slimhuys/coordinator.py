@@ -14,7 +14,6 @@ from .const import (
     CHEAPEST_BLOCK_HOURS,
     DEFAULT_RESOLUTION_MINUTES,
     DOMAIN,
-    SCAN_INTERVAL,
     TIMEZONE,
 )
 
@@ -84,7 +83,10 @@ class SlimHuysCoordinator(DataUpdateCoordinator):
             hass,
             _LOGGER,
             name=f"{DOMAIN}_{supplier}",
-            update_interval=SCAN_INTERVAL,
+            # Geen vrijlopend interval: `__init__.async_setup_entry` haalt op
+            # vaste klokminuten op (zie poll_schedule), zodat een kwartier-
+            # wissel nooit minutenlang de oude prijs laat staan.
+            update_interval=None,
         )
         self._client = client
         self._supplier = supplier

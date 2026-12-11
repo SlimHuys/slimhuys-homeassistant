@@ -29,6 +29,11 @@ stroomtarieven (EPEX day-ahead, NL) + push-bridge voor je P1/DSMR-meter.
 | `sensor.teruglevering_vandaag` | EUR/kWh + `raw_today` attr | `0.071` |
 | `sensor.teruglevering_morgen` | EUR/kWh + `raw_tomorrow` attr | `0.084` of `unknown` |
 
+De prijzen worden elke vijf minuten op vaste klokminuten opgehaald (:00, :05, :10, …,
+plus een paar seconden die per installatie vastliggen). Daardoor springt
+`huidige_prijs` direct na elke kwartierwissel naar de nieuwe prijs, en rekent
+het Energy-dashboard elk kwartier tegen de juiste prijs af (sinds v1.17.1).
+
 **En negen dagsensoren met je eigen verbruik en kosten** (sinds v1.8.0):
 
 | Sensor | Eenheid | Voorbeeld |

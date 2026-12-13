@@ -217,6 +217,46 @@ laadvermogen uit, zodat een slim laadmoment weet hoe lang je auto moet laden.
 De laadpaal verschijnt op slimhuys.nl onder **Apparaten** en **Integraties**
 zodra de eerste meting binnen is.
 
+## Apparaten (v1.18.0)
+
+Losse apparaten met energiemeting naar SlimHuys: **IKEA Matter-stekkers**,
+Shelly-stekkers, of elke andere stekker die Home Assistant uitleest. SlimHuys
+toont ze per apparaat, en op slimhuys.nl koppel je elk apparaat aan een groep
+in je meterkast onder **Groepmeters**. Dat koppelen gebeurt op slimhuys.nl,
+niet in Home Assistant.
+
+Zet de stekkers eerst in Home Assistant zelf, daarna **SlimHuys → Opties →
+Apparaten** (de laatste stap van het optiescherm).
+
+| Veld | Wat kies je |
+|---|---|
+| Vermogenssensoren van je apparaten | per apparaat de sensor in W of kW, bijv. `sensor.<stekker>_power` |
+
+Meer hoef je niet in te vullen:
+
+- **Energieteller**: per gekozen vermogenssensor zoekt de integratie zelf een
+  energiesensor op hetzelfde apparaat (kWh-teller met `state_class` total of
+  total_increasing). Geen teller gevonden? Dan gaat alleen het vermogen mee.
+  Bij een stekkerdoos met meerdere uitgangen krijgt elke uitgang alleen de
+  teller die qua naam duidelijk bij die uitgang hoort, nooit de teller van de
+  hele doos.
+- **Naam**: de naam van het apparaat in Home Assistant (jouw eigen naam als je
+  'm hernoemd hebt), anders de naam van de sensor.
+- **Eenheden**: kW wordt W, Wh en MWh worden kWh. `unavailable` of `unknown`
+  gaat als leeg mee; een meting zonder vermogen én zonder teller valt weg.
+- **Hernoemen** van een entity of apparaat in Home Assistant levert in
+  SlimHuys geen nieuw apparaat op: het id is de vaste registry-id van de
+  vermogenssensor.
+
+Alleen wat je hier kiest wordt verstuurd; laat de lijst leeg om de functie uit
+te zetten. Per apparaat gaat hooguit één meting per 5 seconden mee, plus elke
+minuut een hartslag (ook als er niets verandert). Elke 15 seconden gaat de
+verzameling in één request naar SlimHuys. Zit je huis aan het maximum aantal
+apparaten, dan meldt het log dat één keer; de bestaande apparaten blijven
+gewoon doorlopen.
+
+Het apparaat verschijnt op slimhuys.nl zodra de eerste meting binnen is.
+
 ### Prijsarrays voor dashboards
 
 `prijzen_vandaag` en `prijzen_morgen` stellen de hele dag als attributen beschikbaar — compatibel met ApexCharts-Card, Energy Tariff Card en andere community-cards die de Nordpool/ENTSO-e-conventie volgen:

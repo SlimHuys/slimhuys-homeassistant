@@ -222,6 +222,13 @@
           "solar_external_id": "Installation id (when you have more than one)",
           "solar_capacity_kwp": "Installed capacity (kWp)"
         }
+      },
+      "appliances": {
+        "title": "Appliances (optional)",
+        "description": "Push individual appliances with energy metering to SlimHuys, for example IKEA Matter plugs, Shelly plugs or any smart plug Home Assistant reads. SlimHuys shows them per appliance; you link each one to a group in your fuse box on slimhuys.nl under Group meters.\n\nPick the power sensor (W or kW) of each appliance. The energy counter on the same device is found automatically; without one only the power is sent. Only what you pick here is sent. Leave the list empty to switch this off.",
+        "data": {
+          "appliance_power_sensors": "Power sensors of your appliances"
+        }
       }
     },
     "error": {
@@ -232,7 +239,8 @@
       "battery_power_required": "Pick either a signed power sensor or a charge/discharge pair.",
       "solar_source_required": "Pick a production sensor (power or kWh counter), or turn the solar push off.",
       "solar_power_is_energy": "The selected sensor is an energy counter (Wh/kWh), not power. Pick a sensor in W or kW; put the counter in the kWh field below.",
-      "solar_total_is_power": "The selected sensor is power (W/kW), not a kWh counter. Pick a sensor in kWh or Wh."
+      "solar_total_is_power": "The selected sensor is power (W/kW), not a kWh counter. Pick a sensor in kWh or Wh.",
+      "appliance_power_is_energy": "One of the selected sensors is an energy counter (Wh/kWh), not power. Pick the sensor in W or kW; the counter is found automatically."
     }
   },
   "services": {

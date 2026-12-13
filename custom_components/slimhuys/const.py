@@ -241,6 +241,19 @@ MIN_CHARGER_INTERVAL = 1
 MAX_CHARGER_INTERVAL = 300
 DEFAULT_CHARGER_PHASES = 3
 
+# ----- Apparaten (HA → SlimHuys, `POST /v1/me/appliances/readings`) -----
+# Losse apparaten met energiemeting (Ikea Matter-stekkers, Shelly, …). De
+# gebruiker kiest alleen vermogenssensoren; de energiesensor op hetzelfde
+# apparaat zoekt de integratie zelf (zie `appliances.pick_energy_sensor`).
+# Opgeslagen als entity-registry-UUID's (of entity_id voor een sensor zonder
+# registry-entry), zodat hernoemen van een entity de koppeling niet breekt.
+# Lege lijst = functie uit. Het koppelen aan een groep in de meterkast
+# gebeurt op slimhuys.nl, niet hier.
+CONF_APPLIANCES = "appliance_power_sensors"
+# Hoe vaak de buffer naar SlimHuys gaat. Per apparaat hooguit één sample per
+# 5 s en elke 60 s een hartslag-sample: zie `appliances.py`.
+APPLIANCE_FLUSH_INTERVAL = 15
+
 # Eenheden waaraan een energie-sensor te herkennen is. Een vermogens-veld met
 # zo'n eenheid is een verkeerd gekozen sensor, geen vermogen.
 ENERGY_UNITS = ("wh", "kwh", "mwh", "watt-hour", "watthour", "kilowatt-hour", "megawatt-hour")

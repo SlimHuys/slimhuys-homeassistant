@@ -14,7 +14,15 @@ _LOGGER = logging.getLogger(__name__)
 
 
 class SlimHuysApiError(Exception):
-    """Raised when the API returns a non-2xx response or times out."""
+    """Raised when the API returns a non-2xx response or times out.
+
+    `status` is de HTTP-status als die er was (None bij timeout/transport),
+    zodat een push op 404 of 422 anders kan reageren dan op een storing.
+    """
+
+    def __init__(self, message: str = "", status: int | None = None) -> None:
+        super().__init__(message)
+        self.status = status
 
 
 class SlimHuysAuthError(SlimHuysApiError):
@@ -65,9 +73,13 @@ class SlimHuysClient:
                 ) as resp:
                     text = await resp.text()
                     if resp.status in (401, 403):
-                        raise SlimHuysAuthError(f"{resp.status}: {text[:200]}")
+                        raise SlimHuysAuthError(
+                            f"{resp.status}: {text[:200]}", status=resp.status
+                        )
                     if resp.status >= 400:
-                        raise SlimHuysApiError(f"HTTP {resp.status}: {text[:200]}")
+                        raise SlimHuysApiError(
+                            f"HTTP {resp.status}: {text[:200]}", status=resp.status
+                        )
                     if not text:
                         return None
                     return await resp.json(content_type=None)
@@ -176,6 +188,18 @@ class SlimHuysClient:
             payload["charger"] = charger
         return await self._request(
             "POST", "/v1/me/charger/readings", json=payload, with_auth=True
+        )
+
+    async def push_appliance_readings(self, body: dict[str, Any]) -> dict[str, Any]:
+        """POST /v1/me/appliances/readings.
+
+        `body` is één batch uit `appliances.ApplianceBuffer.take_batches`:
+        `{"appliances": [{external_id, name, readings: [...]}, ...]}`. De API
+        antwoordt 202 met `accepted`, `appliances` en `skipped_new` (apparaten
+        die niet zijn aangemaakt omdat het huis aan z'n maximum zit).
+        """
+        return await self._request(
+            "POST", "/v1/me/appliances/readings", json=body, with_auth=True
         )
 
     async def current_usage(self) -> dict[str, Any]:

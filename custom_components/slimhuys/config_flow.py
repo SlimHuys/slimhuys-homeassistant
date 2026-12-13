@@ -7,6 +7,7 @@ from typing import Any
 import voluptuous as vol
 from homeassistant import config_entries
 from homeassistant.core import callback
+from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from homeassistant.helpers.selector import (
     EntitySelector,
@@ -22,6 +23,7 @@ from homeassistant.helpers.selector import (
 from .api import SlimHuysApiError, SlimHuysAuthError, SlimHuysClient
 from .const import (
     CONF_API_KEY,
+    CONF_APPLIANCES,
     CONF_BASE_URL,
     CONF_BATTERY_BRAND,
     CONF_BATTERY_CAPACITY,
@@ -708,6 +710,43 @@ CLEARABLE_CHARGER_FIELDS = (
 )
 
 
+def _appliance_entity_ids(hass, stored) -> list[str]:
+    """Opgeslagen registry-UUID's → huidige entity_ids voor het formulier."""
+    ent_reg = er.async_get(hass)
+    out = []
+    for value in stored or []:
+        entity_id = er.async_resolve_entity_id(ent_reg, value)
+        if entity_id and entity_id not in out:
+            out.append(entity_id)
+    return out
+
+
+def _appliance_refs(hass, entity_ids) -> list[str]:
+    """Gekozen entity_ids → registry-UUID's (stabiel bij hernoemen).
+
+    Een sensor zonder registry-entry (geen unique_id) heeft geen UUID; die
+    bewaren we als entity_id.
+    """
+    ent_reg = er.async_get(hass)
+    out = []
+    for entity_id in entity_ids or []:
+        reg = ent_reg.async_get(entity_id)
+        ref = reg.id if reg is not None else entity_id
+        if ref not in out:
+            out.append(ref)
+    return out
+
+
+def _appliance_unit_errors(hass, entity_ids) -> dict[str, str]:
+    """Een energiesensor (Wh/kWh) tussen de vermogenssensoren."""
+    for entity_id in entity_ids or []:
+        state = hass.states.get(entity_id)
+        unit = (state.attributes.get("unit_of_measurement") or "").lower() if state else ""
+        if unit in ENERGY_UNITS:
+            return {CONF_APPLIANCES: "appliance_power_is_energy"}
+    return {}
+
+
 def _cleared(data: dict[str, Any], keys) -> dict[str, Any]:
     """Zet ontbrekende `keys` expliciet op `None` i.p.v. ze weg te laten.
 
@@ -1275,10 +1314,11 @@ class SlimHuysOptionsFlow(config_entries.OptionsFlow):
             charger_data, errors = _validate_charger(user_input)
             errors = errors or _charger_unit_errors(self.hass, charger_data)
             if not errors:
-                return self._save_options({
+                self._p1_data = {
                     **self._p1_data,
                     **_cleared(charger_data, CLEARABLE_CHARGER_FIELDS),
-                })
+                }
+                return await self.async_step_appliances()
 
         entry = self.config_entry
 
@@ -1294,6 +1334,45 @@ class SlimHuysOptionsFlow(config_entries.OptionsFlow):
         return self.async_show_form(
             step_id="charger",
             data_schema=vol.Schema(_charger_schema(defaults)),
+            errors=errors,
+        )
+
+    async def async_step_appliances(self, user_input: dict[str, Any] | None = None):
+        """Apparaten met energiemeting (stekkers) → SlimHuys.
+
+        Alleen vermogenssensoren kiezen; de energiesensor op hetzelfde
+        apparaat zoekt de push zelf. Lege selectie = functie uit. Altijd als
+        lijst opslaan (ook leeg), anders komt een eerdere keuze uit
+        `entry.data` weer bovendrijven (zie `_cleared`).
+        """
+        errors: dict[str, str] = {}
+        if user_input is not None:
+            selected = user_input.get(CONF_APPLIANCES) or []
+            errors = _appliance_unit_errors(self.hass, selected)
+            if not errors:
+                return self._save_options({
+                    **self._p1_data,
+                    CONF_APPLIANCES: _appliance_refs(self.hass, selected),
+                })
+
+        entry = self.config_entry
+        current = (
+            user_input.get(CONF_APPLIANCES)
+            if user_input is not None
+            else _appliance_entity_ids(
+                self.hass,
+                entry.options.get(CONF_APPLIANCES, entry.data.get(CONF_APPLIANCES)),
+            )
+        ) or []
+        return self.async_show_form(
+            step_id="appliances",
+            data_schema=vol.Schema({
+                vol.Optional(
+                    CONF_APPLIANCES, description={"suggested_value": current}
+                ): EntitySelector(EntitySelectorConfig(
+                    domain="sensor", device_class="power", multiple=True,
+                )),
+            }),
             errors=errors,
         )
 

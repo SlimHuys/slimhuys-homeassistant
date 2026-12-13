@@ -11,6 +11,8 @@ from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant, ServiceCall, callback
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import config_validation as cv
+from homeassistant.helpers import device_registry as dr
+from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers import issue_registry as ir
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from homeassistant.helpers.device_registry import DeviceEntry
@@ -23,7 +25,18 @@ from homeassistant.helpers.event import (
 from homeassistant.util import dt as dt_util
 
 from .api import SlimHuysApiError, SlimHuysClient
+from .appliances import (
+    ApplianceBuffer,
+    appliance_name,
+    energy_kwh,
+    external_id_for,
+    make_reading,
+    pick_energy_sensor,
+    power_w,
+)
 from .const import (
+    APPLIANCE_FLUSH_INTERVAL,
+    CONF_APPLIANCES,
     CONF_BATTERY_BRAND,
     CONF_BATTERY_CAPACITY,
     CONF_BATTERY_CHARGE_POWER,
@@ -237,6 +250,8 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         "charger_unsub": None,
         "charger_pending_unsub": None,
         "charger_timer_unsub": None,
+        "appliance_unsub": None,
+        "appliance_timer_unsub": None,
     }
 
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
@@ -274,6 +289,10 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
 
     # En voor laadpalen zonder publieke cloud-API (Peblar, Alfen, …).
     _maybe_start_charger_push(hass, entry)
+
+    # Losse apparaten (stekkers met energiemeting) — alleen wat de gebruiker
+    # zelf in de opties koos.
+    _maybe_start_appliance_push(hass, entry)
 
     # Service push_reading: voor users die liever zelf via automation pushen
     if not hass.services.has_service(DOMAIN, SERVICE_PUSH_READING):
@@ -331,7 +350,10 @@ async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         state["solar_pending_unsub"]()
     if state.get("solar_timer_unsub"):
         state["solar_timer_unsub"]()
-    for key in ("charger_unsub", "charger_pending_unsub", "charger_timer_unsub"):
+    for key in (
+        "charger_unsub", "charger_pending_unsub", "charger_timer_unsub",
+        "appliance_unsub", "appliance_timer_unsub",
+    ):
         if state.get(key):
             state[key]()
     live: SlimHuysLiveCoordinator | None = state.get("live_coordinator")
@@ -1314,6 +1336,268 @@ def _maybe_start_charger_push(hass: HomeAssistant, entry: ConfigEntry) -> None:
     )
     state["charger_timer_unsub"] = async_track_time_interval(
         hass, _tick, timedelta(seconds=interval)
+    )
+
+
+def _sensor_info(hass: HomeAssistant, reg_entry) -> dict[str, Any]:
+    """device_class/state_class/eenheid van een registry-entry, met de state als vangnet.
+
+    Niet elke integratie zet alles in het register: `device_class` kan alleen
+    `original_device_class` zijn, `state_class` staat in `capabilities`, en
+    de eenheid soms alleen in de state-attributen.
+    """
+    st = hass.states.get(reg_entry.entity_id)
+    attrs = st.attributes if st else {}
+    return {
+        "entity_id": reg_entry.entity_id,
+        "device_class": reg_entry.device_class
+        or reg_entry.original_device_class
+        or attrs.get("device_class"),
+        "state_class": (reg_entry.capabilities or {}).get("state_class")
+        or attrs.get("state_class"),
+        "unit": reg_entry.unit_of_measurement or attrs.get("unit_of_measurement"),
+        "disabled": reg_entry.disabled_by is not None,
+    }
+
+
+def _resolve_appliances(hass: HomeAssistant, stored: list[str]) -> list[dict[str, Any]]:
+    """Gekozen vermogenssensoren → apparaten met id, naam en energiesensor.
+
+    `stored` bevat registry-UUID's (of entity_ids); via de UUID vinden we
+    ook een hernoemde entity terug. Een sensor die niet meer bestaat valt
+    eruit met één waarschuwing.
+    """
+    ent_reg = er.async_get(hass)
+    dev_reg = dr.async_get(hass)
+
+    resolved: list[tuple[str, Any]] = []
+    for value in stored:
+        entity_id = er.async_resolve_entity_id(ent_reg, value)
+        if not entity_id:
+            _LOGGER.warning(
+                "Apparaten-push: een gekozen vermogenssensor bestaat niet meer "
+                "(%s); overgeslagen. Kies 'm opnieuw onder SlimHuys → Opties.",
+                value,
+            )
+            continue
+        resolved.append((entity_id, ent_reg.async_get(entity_id)))
+
+    per_device: dict[str, int] = {}
+    for _eid, reg in resolved:
+        if reg is not None and reg.device_id:
+            per_device[reg.device_id] = per_device.get(reg.device_id, 0) + 1
+
+    appliances: list[dict[str, Any]] = []
+    seen: set[str] = set()
+    for entity_id, reg in resolved:
+        ext_id = external_id_for(reg.id if reg else None, entity_id)
+        if ext_id in seen:
+            continue
+        seen.add(ext_id)
+
+        st = hass.states.get(entity_id)
+        friendly = (st.attributes.get("friendly_name") if st else None) or (
+            (reg.name or reg.original_name) if reg else None
+        )
+        device_name = None
+        energy_entity = None
+        if reg is not None and reg.device_id:
+            device = dev_reg.async_get(reg.device_id)
+            if device is not None:
+                device_name = device.name_by_user or device.name
+            on_device = [
+                _sensor_info(hass, e)
+                for e in er.async_entries_for_device(ent_reg, reg.device_id)
+                if e.domain == "sensor"
+            ]
+            siblings = [
+                c["entity_id"] for c in on_device
+                if (c["device_class"] or "").lower() == "power"
+            ]
+            energy_entity = pick_energy_sensor(entity_id, on_device, siblings)
+
+        appliances.append({
+            "external_id": ext_id,
+            "name": appliance_name(
+                device_name, friendly, entity_id,
+                shared_device=bool(reg and reg.device_id and per_device[reg.device_id] > 1),
+            ),
+            "power_entity": entity_id,
+            "energy_entity": energy_entity,
+        })
+    return appliances
+
+
+def _maybe_start_appliance_push(hass: HomeAssistant, entry: ConfigEntry) -> None:
+    """Apparaten → `POST /v1/me/appliances/readings`, gebufferd.
+
+    Anders dan de laadpaal-push (één reading per request) bufferen we hier:
+    een huis kan tientallen stekkers hebben, en per state-change een request
+    zou de API voor niets belasten. Per apparaat hooguit één sample per 5 s,
+    elke 60 s een hartslag-sample, en elke 15 s gaat de buffer in batches van
+    ≤ 50 apparaten de deur uit. Backoff bij fouten zoals de andere pushes; op
+    404 (server kent het endpoint nog niet) pauzeert de functie stil en
+    probeert het elke 15 minuten opnieuw.
+    """
+    stored = entry.options.get(CONF_APPLIANCES, entry.data.get(CONF_APPLIANCES)) or []
+    if not stored:
+        return
+
+    appliances = _resolve_appliances(hass, list(stored))
+    if not appliances:
+        return
+
+    state = hass.data[DOMAIN][entry.entry_id]
+    client: SlimHuysClient = state["client"]
+    buffer = ApplianceBuffer()
+    names = {a["external_id"]: a["name"] for a in appliances}
+    by_entity: dict[str, list[dict[str, Any]]] = {}
+    for app in appliances:
+        for eid in (app["power_entity"], app["energy_entity"]):
+            if eid:
+                by_entity.setdefault(eid, []).append(app)
+
+    push_state: dict[str, Any] = {
+        "last_attempt": 0.0,
+        "failures": 0,
+        "in_flight": False,
+        "paused_until": 0.0,
+        "warned_skipped": False,
+        "warned_invalid": False,
+    }
+
+    _LOGGER.info(
+        "Apparaten-push actief voor %d apparaat/apparaten (%d met energieteller)",
+        len(appliances), sum(1 for a in appliances if a["energy_entity"]),
+    )
+
+    def _read(app: dict[str, Any]) -> dict | None:
+        p = hass.states.get(app["power_entity"])
+        e = hass.states.get(app["energy_entity"]) if app["energy_entity"] else None
+        return make_reading(
+            _now_iso(),
+            power_w(p.state, p.attributes.get("unit_of_measurement")) if p else None,
+            energy_kwh(e.state, e.attributes.get("unit_of_measurement")) if e else None,
+        )
+
+    def _sample(app: dict[str, Any]) -> None:
+        now = monotonic()
+        if buffer.can_sample(app["external_id"], now):
+            buffer.add(app["external_id"], now, _read(app))
+        else:
+            buffer.pending.add(app["external_id"])
+
+    def _current_interval() -> float:
+        if not push_state["failures"]:
+            return float(APPLIANCE_FLUSH_INTERVAL)
+        return min(
+            APPLIANCE_FLUSH_INTERVAL * 2 ** push_state["failures"],
+            PUSH_BACKOFF_MAX_INTERVAL,
+        )
+
+    async def _flush() -> None:
+        now = monotonic()
+        if push_state["in_flight"] or now < push_state["paused_until"]:
+            return
+        if push_state["last_attempt"] and now - push_state["last_attempt"] < _current_interval():
+            return
+        batches = buffer.take_batches(names)
+        if not batches:
+            return
+
+        push_state["in_flight"] = True
+        push_state["last_attempt"] = now
+        try:
+            for index, body in enumerate(batches):
+                try:
+                    resp = await client.push_appliance_readings(body)
+                except SlimHuysApiError as err:
+                    if err.status == 404:
+                        # Server is nog niet bijgewerkt. Geen fout van de
+                        # gebruiker en geen storing: stil wachten. De samples
+                        # van deze poging vervallen; de buffer zelf blijft
+                        # begrensd op 120 per apparaat.
+                        if not push_state["paused_until"]:
+                            _LOGGER.info(
+                                "SlimHuys kent de apparaten-push nog niet (404); "
+                                "nieuwe poging over %d minuten.",
+                                int(PUSH_BLOCKED_RETRY_INTERVAL // 60),
+                            )
+                        push_state["paused_until"] = monotonic() + PUSH_BLOCKED_RETRY_INTERVAL
+                        return
+                    if err.status == 422:
+                        # Deze batch keurt de server af; opnieuw sturen helpt
+                        # niet. Weggooien, doorgaan met de volgende, en het
+                        # tempo terugschroeven zoals bij een storing.
+                        push_state["failures"] = min(
+                            push_state["failures"] + 1, PUSH_BACKOFF_MAX_FAILURES
+                        )
+                        if not push_state["warned_invalid"]:
+                            _LOGGER.warning(
+                                "SlimHuys weigerde een batch apparaat-metingen (422): %s",
+                                err,
+                            )
+                            push_state["warned_invalid"] = True
+                        continue
+                    buffer.restore(batches[index:])
+                    push_state["failures"] = min(
+                        push_state["failures"] + 1, PUSH_BACKOFF_MAX_FAILURES
+                    )
+                    _LOGGER.debug(
+                        "SlimHuys apparaten-push faalde (poging %d, volgende over %.0fs): %s",
+                        push_state["failures"], _current_interval(), err,
+                    )
+                    return
+
+                if push_state["paused_until"]:
+                    _LOGGER.info("SlimHuys accepteert de apparaten-push nu.")
+                    push_state["paused_until"] = 0.0
+                if push_state["failures"]:
+                    _LOGGER.debug(
+                        "SlimHuys apparaten-push hersteld na %d fouten",
+                        push_state["failures"],
+                    )
+                    push_state["failures"] = 0
+                skipped = resp.get("skipped_new") if isinstance(resp, dict) else None
+                if skipped and not push_state["warned_skipped"]:
+                    _LOGGER.warning(
+                        "SlimHuys heeft %s nieuw(e) apparaat/apparaten niet aangemaakt: "
+                        "dit huis zit aan het maximum aantal apparaten. Haal apparaten "
+                        "weg op slimhuys.nl of uit de SlimHuys-opties.",
+                        skipped,
+                    )
+                    push_state["warned_skipped"] = True
+        except Exception as err:  # noqa: BLE001
+            push_state["failures"] = min(push_state["failures"] + 1, PUSH_BACKOFF_MAX_FAILURES)
+            _LOGGER.warning("Onverwachte fout in apparaten-push: %s", err)
+        finally:
+            push_state["in_flight"] = False
+
+    @callback
+    def _on_state_change(event) -> None:
+        for app in by_entity.get(event.data.get("entity_id"), ()):
+            _sample(app)
+
+    async def _tick(_now=None) -> None:
+        """Achterstallige en hartslag-samples nemen, daarna de buffer flushen."""
+        now = monotonic()
+        for app in appliances:
+            ext_id = app["external_id"]
+            if (ext_id in buffer.pending and buffer.can_sample(ext_id, now)) or (
+                buffer.heartbeat_due(ext_id, now)
+            ):
+                buffer.add(ext_id, now, _read(app))
+        await _flush()
+
+    # Eerste sample meteen, zodat SlimHuys de apparaten binnen ~15 s ziet.
+    for app in appliances:
+        _sample(app)
+
+    state["appliance_unsub"] = async_track_state_change_event(
+        hass, list(by_entity), _on_state_change
+    )
+    state["appliance_timer_unsub"] = async_track_time_interval(
+        hass, _tick, timedelta(seconds=APPLIANCE_FLUSH_INTERVAL)
     )
 
 

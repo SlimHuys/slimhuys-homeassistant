@@ -225,11 +225,11 @@
       },
       "heatpump": {
         "title": "Heat pump (optional)",
-        "description": "Push your heat pump to SlimHuys: fully electric or hybrid. Leave the toggle off to skip.\n\nOnly the electrical power is required (W or kW). Everything else is optional; values that are unavailable are left out, never sent as 0. With heat output (power or a kWh counter) SlimHuys can show the COP.\n\nUsing the SlimHuys EEBUS add-on (Vaillant)? Then power and temperatures are filled in already; check them and turn the toggle on.\n\nSlimHuys only reads the heat pump; it does not control it.",
+        "description": "Push your heat pump to SlimHuys: fully electric or hybrid. Leave the toggle off to skip.\n\nThe electrical power (W or kW) is needed for quarter-hour readings; without it, temperatures and mode are not sent either. Only have myVAILLANT (myPyllant), without EEBUS? Leave the power empty, turn the toggle on and pick the daily figures in the next step. Everything else is optional; values that are unavailable are left out, never sent as 0. With heat output (power or a kWh counter) SlimHuys can show the COP.\n\nUsing the SlimHuys EEBUS add-on (Vaillant)? Then power and temperatures are filled in already; check them and turn the toggle on.\n\nSlimHuys only reads the heat pump; it does not control it.",
         "data": {
           "heatpump_enabled": "Push heat pump to SlimHuys",
           "heatpump_kind": "Type",
-          "heatpump_power_sensor": "Electrical power right now (W or kW, required)",
+          "heatpump_power_sensor": "Electrical power right now (W or kW; needed for quarter-hour readings)",
           "heatpump_heat_power_sensor": "Heat output right now (W or kW)",
           "heatpump_electric_total_sensor": "Electricity used, total (kWh counter)",
           "heatpump_heat_total_sensor": "Heat delivered, total (kWh counter)",
@@ -278,11 +278,11 @@
       "solar_power_is_energy": "The selected sensor is an energy counter (Wh/kWh), not power. Pick a sensor in W or kW; put the counter in the kWh field below.",
       "solar_total_is_power": "The selected sensor is power (W/kW), not a kWh counter. Pick a sensor in kWh or Wh.",
       "appliance_power_is_energy": "One of the selected sensors is an energy counter (Wh/kWh), not power. Pick the sensor in W or kW; the counter is found automatically.",
-      "heatpump_power_required": "Pick the sensor with the electrical power of the heat pump, or turn the heat pump push off.",
       "heatpump_power_is_energy": "This is an energy counter (Wh/kWh), not power. Pick a sensor in W or kW.",
       "heatpump_energy_is_power": "This is a power sensor (W/kW), not a kWh counter. Pick a sensor in Wh or kWh.",
       "heatpump_boiler_needs_hybrid": "A gas boiler only applies to a hybrid heat pump. Set the type to hybrid or clear this field.",
-      "heatpump_daily_not_energy": "Not every chosen sensor is an energy sensor (Wh, kWh or MWh). Pick the daily totals of myPyllant, not a power or temperature sensor."
+      "heatpump_daily_not_energy": "Not every chosen sensor is an energy sensor (Wh, kWh or MWh). Pick the daily totals of myPyllant, not a power or temperature sensor.",
+      "heatpump_needs_source": "You did not pick an electrical power sensor. Pick at least one daily figure here, or close this window and pick a power sensor after all (or turn the heat pump push off)."
     }
   },
   "services": {

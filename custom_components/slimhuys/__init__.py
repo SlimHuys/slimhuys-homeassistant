@@ -1692,8 +1692,12 @@ def _maybe_start_heatpump_push(hass: HomeAssistant, entry: ConfigEntry) -> None:
     if not _get(CONF_HEATPUMP_ENABLED, False):
         return
     if not _get(CONF_HEATPUMP_POWER):
-        _LOGGER.warning(
-            "Warmtepomp-push staat aan maar mist de sensor voor elektrisch vermogen; overgeslagen"
+        # Bewust geen waarschuwing: zonder vermogenssensor (alleen myVAILLANT)
+        # gaan alleen de dagcijfers mee, via `_maybe_start_heatpump_daily_push`.
+        # Het optieformulier laat "aan zonder vermogen én zonder dagcijfers"
+        # niet toe.
+        _LOGGER.debug(
+            "Warmtepomp zonder vermogenssensor: geen metingen per kwartier, alleen dagcijfers"
         )
         return
 

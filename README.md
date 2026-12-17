@@ -271,7 +271,7 @@ De stap staat er altijd; laat de schakelaar uit als je 'm niet gebruikt.
 | Veld | Verplicht | Opmerking |
 |---|---|---|
 | Type | ja | volledig elektrisch of hybride |
-| Elektrisch vermogen nu | ja | W of kW (kW wordt W) |
+| Elektrisch vermogen nu | ja² | W of kW (kW wordt W) |
 | Afgegeven warmte nu | nee | thermisch vermogen, W of kW |
 | Stroomverbruik totaal, afgegeven warmte totaal | nee | kWh-tellers; Wh en MWh worden kWh |
 | Stand | nee | sensor of select (vrije tekst), thermostaat (`climate`, via `hvac_action`) of `water_heater` |
@@ -280,6 +280,12 @@ De stap staat er altijd; laat de schakelaar uit als je 'm niet gebruikt.
 | Cv-ketel brandt | nee | binary sensor, **alleen bij hybride** |
 | Naam, merk, model, nominaal vermogen (kW) | nee | metadata |
 | Serienummer | nee | pas nodig bij een tweede warmtepomp, zie hieronder |
+
+² Nodig voor metingen per kwartier. Heb je alleen myVAILLANT (myPyllant),
+zonder EEBUS of andere vermogenssensor? Laat het veld dan leeg, zet de
+schakelaar aan en kies in de volgende stap de dagcijfers (sinds v1.21.0, zie
+hieronder). Zonder vermogen gaan ook de temperaturen en de stand niet mee.
+Vermogen én dagcijfers allebei leeg kan niet: dan zou er niets binnenkomen.
 
 Zonder warmtemeting (vermogen of teller) is er geen COP; dat is normaal. De
 Vaillant VR940 geeft bijvoorbeeld geen warmte door via EEBUS.
@@ -333,6 +339,12 @@ Instellen via **SlimHuys → Opties → Warmtepomp → Dagcijfers van myVAILLANT
 Die stap verschijnt direct na Warmtepomp, alleen als de warmtepomp-push aan
 staat (de dagcijfers horen bij dezelfde warmtepomp en gaan met hetzelfde
 serienummer/id mee).
+
+**Alleen myVAILLANT, zonder vermogenssensor** (v1.21.0): laat in de stap
+Warmtepomp het elektrisch vermogen leeg en kies hier de dagcijfers. SlimHuys
+toont dan de COP volgens Vaillant per dag, maar geen stroom, kosten of
+temperaturen per kwartier. Vóór v1.21.0 was de vermogenssensor verplicht, ook
+als je alleen dagcijfers wilde sturen.
 
 | Veld | myPyllant-sensor |
 |---|---|

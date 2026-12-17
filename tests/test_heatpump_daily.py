@@ -394,3 +394,22 @@ def test_api_posts_contract_shape():
     assert url == "https://api.example/v1/me/heatpump/daily"
     assert kwargs["json"] == {"source": "myvaillant", "days": days, "heat_pump": meta}
     assert kwargs["headers"]["Authorization"] == "Bearer geheim"
+
+
+# ----- Alleen dagcijfers, zonder vermogenssensor -----
+
+def test_power_sensor_alone_is_enough():
+    assert hp.has_push_source("sensor.wp_vermogen", {}) is True
+
+
+def test_daily_figures_alone_are_enough_without_power_sensor():
+    # Alleen myVAILLANT (myPyllant), geen EEBUS: dagcijfers zonder vermogen.
+    daily = {"heatpump_daily_electric_heating": ["sensor.consumed_heating"]}
+    assert hp.has_push_source(None, daily) is True
+
+
+def test_neither_power_nor_daily_figures_has_nothing_to_push():
+    empty = {"heatpump_daily_electric_heating": [], "heatpump_daily_heat_heating": []}
+    assert hp.has_push_source(None, empty) is False
+    assert hp.has_push_source("", {}) is False
+    assert hp.has_push_source(None, None) is False

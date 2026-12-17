@@ -139,6 +139,7 @@ from .heatpump import (
     RATED_POWER_MIN_KW,
     detect_eebus,
     detect_mypyllant,
+    has_push_source,
     is_energy_unit,
 )
 from .p1_sensors import detect_dsmr_sensors, pick_register
@@ -844,8 +845,8 @@ def _validate_heatpump(user_input: dict) -> tuple[dict, dict]:
     if not user_input.get(CONF_HEATPUMP_ENABLED):
         cleaned[CONF_HEATPUMP_ENABLED] = False
         return cleaned, {}
-    if not user_input.get(CONF_HEATPUMP_POWER):
-        return {}, {CONF_HEATPUMP_POWER: "heatpump_power_required"}
+    # Geen vermogenssensor is toegestaan: dan alleen dagcijfers (myVAILLANT).
+    # De volgende stap controleert dat er dan wel dagcijfers gekozen zijn.
     if cleaned.get(CONF_HEATPUMP_BOILER) and cleaned[CONF_HEATPUMP_KIND] != KIND_HYBRID:
         return {}, {CONF_HEATPUMP_BOILER: "heatpump_boiler_needs_hybrid"}
     cleaned[CONF_HEATPUMP_ENABLED] = True
@@ -1627,6 +1628,10 @@ class SlimHuysOptionsFlow(config_entries.OptionsFlow):
         if user_input is not None:
             selected = {key: list(user_input.get(key) or []) for key in HEATPUMP_DAILY_KEYS}
             errors = _heatpump_daily_unit_errors(self.hass, selected)
+            if not errors and not has_push_source(
+                self._p1_data.get(CONF_HEATPUMP_POWER), selected
+            ):
+                errors = {"base": "heatpump_needs_source"}
             if not errors:
                 self._p1_data = {
                     **self._p1_data,

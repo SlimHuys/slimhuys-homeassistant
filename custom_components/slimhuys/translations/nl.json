@@ -225,11 +225,11 @@
       },
       "heatpump": {
         "title": "Warmtepomp (optioneel)",
-        "description": "Stuur je warmtepomp door naar SlimHuys: volledig elektrisch of hybride. Laat de schakelaar uit om deze stap over te slaan.\n\nAlleen het elektrisch vermogen is verplicht (W of kW). De rest is optioneel; waarden die niet beschikbaar zijn gaan niet mee, nooit als 0. Met de afgegeven warmte (vermogen of kWh-teller) kan SlimHuys de COP tonen.\n\nGebruik je de SlimHuys EEBUS-add-on (Vaillant)? Dan staan vermogen en temperaturen al ingevuld; controleer ze en zet de schakelaar aan.\n\nSlimHuys leest de warmtepomp alleen uit en stuurt niets aan.",
+        "description": "Stuur je warmtepomp door naar SlimHuys: volledig elektrisch of hybride. Laat de schakelaar uit om deze stap over te slaan.\n\nHet elektrisch vermogen (W of kW) is nodig voor metingen per kwartier; zonder vermogen gaan ook de temperaturen en de stand niet mee. Heb je alleen myVAILLANT (myPyllant), zonder EEBUS? Laat het vermogen dan leeg, zet de schakelaar aan en kies in de volgende stap de dagcijfers. De rest is optioneel; waarden die niet beschikbaar zijn gaan niet mee, nooit als 0. Met de afgegeven warmte (vermogen of kWh-teller) kan SlimHuys de COP tonen.\n\nGebruik je de SlimHuys EEBUS-add-on (Vaillant)? Dan staan vermogen en temperaturen al ingevuld; controleer ze en zet de schakelaar aan.\n\nSlimHuys leest de warmtepomp alleen uit en stuurt niets aan.",
         "data": {
           "heatpump_enabled": "Warmtepomp doorsturen naar SlimHuys",
           "heatpump_kind": "Type",
-          "heatpump_power_sensor": "Elektrisch vermogen nu (W of kW, verplicht)",
+          "heatpump_power_sensor": "Elektrisch vermogen nu (W of kW; nodig voor metingen per kwartier)",
           "heatpump_heat_power_sensor": "Afgegeven warmte nu (W of kW)",
           "heatpump_electric_total_sensor": "Stroomverbruik totaal (kWh-teller)",
           "heatpump_heat_total_sensor": "Afgegeven warmte totaal (kWh-teller)",
@@ -278,11 +278,11 @@
       "solar_power_is_energy": "Deze sensor is een energie-teller (Wh/kWh), geen vermogen. Kies een sensor in W of kW; de teller hoort in het kWh-veld hieronder.",
       "solar_total_is_power": "Deze sensor is een vermogen (W/kW), geen kWh-teller. Kies een sensor in kWh of Wh.",
       "appliance_power_is_energy": "Een van de gekozen sensoren is een energieteller (Wh/kWh), geen vermogen. Kies de sensor in W of kW; de teller wordt automatisch gevonden.",
-      "heatpump_power_required": "Kies de sensor met het elektrisch vermogen van de warmtepomp, of zet de warmtepomp-push uit.",
       "heatpump_power_is_energy": "Dit is een energieteller (Wh/kWh), geen vermogen. Kies een sensor in W of kW.",
       "heatpump_energy_is_power": "Dit is een vermogenssensor (W/kW), geen kWh-teller. Kies een sensor in Wh of kWh.",
       "heatpump_boiler_needs_hybrid": "Een cv-ketel hoort alleen bij een hybride warmtepomp. Zet het type op hybride of maak dit veld leeg.",
-      "heatpump_daily_not_energy": "Niet elke gekozen sensor is een energiesensor (Wh, kWh of MWh). Kies de dagtotalen van myPyllant, geen vermogens- of temperatuursensor."
+      "heatpump_daily_not_energy": "Niet elke gekozen sensor is een energiesensor (Wh, kWh of MWh). Kies de dagtotalen van myPyllant, geen vermogens- of temperatuursensor.",
+      "heatpump_needs_source": "Je hebt geen sensor voor het elektrisch vermogen gekozen. Kies hier dan minstens één dagcijfer, of sluit dit venster en kies alsnog een vermogenssensor (of zet de warmtepomp-push uit)."
     }
   },
   "services": {

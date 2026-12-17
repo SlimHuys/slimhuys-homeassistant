@@ -461,6 +461,19 @@ def daily_limit(field: str) -> float:
     return DAILY_ELECTRIC_MAX_KWH if field.startswith("electric_") else DAILY_HEAT_MAX_KWH
 
 
+def has_push_source(power_entity: Any, daily: dict[str, Any]) -> bool:
+    """Heeft een aangezette warmtepomp iets om te pushen?
+
+    De metingen per kwartier hebben het elektrisch vermogen nodig, de
+    dagcijfers van de fabrikant (myVAILLANT) niet. Wie alleen myPyllant heeft,
+    zonder EEBUS of andere vermogenssensor, kan dus met alleen dagcijfers toe.
+    Geen van beide = de warmtepomp staat aan maar er gaat niets de deur uit.
+    """
+    if power_entity:
+        return True
+    return any(bool(ids) for ids in (daily or {}).values())
+
+
 def is_energy_unit(unit: str | None) -> bool:
     """Wh/kWh/MWh (ook uitgeschreven). Voor de validatie van de dag-sensoren."""
     return (unit or "").strip().lower() in _ENERGY_FACTORS

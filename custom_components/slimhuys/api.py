@@ -221,6 +221,26 @@ class SlimHuysClient:
             "POST", "/v1/me/heatpump/readings", json=payload, with_auth=True
         )
 
+    async def push_heatpump_daily(
+        self,
+        days: list[dict[str, Any]],
+        heat_pump: dict[str, Any] | None = None,
+        source: str = "myvaillant",
+    ) -> dict[str, Any]:
+        """POST /v1/me/heatpump/daily — dagcijfers van de fabrikant.
+
+        `days`: 1–31 items `{date, electric_*_kwh, heat_*_kwh}` (NL-kalender-
+        dag, kWh). Zelfde `heat_pump`-envelope en dezelfde regels voor
+        `external_id`/ambiguïteit als `/readings`. Antwoord 202:
+        `{accepted, heat_pump_id}`.
+        """
+        payload: dict[str, Any] = {"source": source, "days": days}
+        if heat_pump:
+            payload["heat_pump"] = heat_pump
+        return await self._request(
+            "POST", "/v1/me/heatpump/daily", json=payload, with_auth=True
+        )
+
     async def current_usage(self) -> dict[str, Any]:
         """Snapshot — `live` (laatste reading), `today`, `meter`, `solar`.
 

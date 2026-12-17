@@ -115,6 +115,10 @@ from .const import (
     CONF_HEATPUMP_RETURN_TEMP,
     CONF_HEATPUMP_ROOM_SETPOINT,
     CONF_HEATPUMP_ROOM_TEMP,
+    HEATPUMP_DAILY_FIELDS,
+    HEATPUMP_DAILY_MIN_INTERVAL,
+    HEATPUMP_DAILY_SAFETY_INTERVAL,
+    HEATPUMP_DAILY_TICK,
     HEATPUMP_INTERVAL,
     CONF_SOLAR_CAPACITY,
     CONF_SOLAR_ENABLED,
@@ -274,6 +278,9 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         "appliance_unsub": None,
         "appliance_timer_unsub": None,
         "heatpump_timer_unsub": None,
+        "heatpump_daily_unsub": None,
+        "heatpump_daily_timer_unsub": None,
+        "heatpump_daily_safety_unsub": None,
     }
 
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
@@ -318,6 +325,9 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
 
     # Warmtepomp (volledig of hybride): meten, niet sturen.
     _maybe_start_heatpump_push(hass, entry)
+
+    # Dagcijfers van de fabrikant (myVAILLANT) bij dezelfde warmtepomp.
+    _maybe_start_heatpump_daily_push(hass, entry)
 
     # Service push_reading: voor users die liever zelf via automation pushen
     if not hass.services.has_service(DOMAIN, SERVICE_PUSH_READING):
@@ -378,6 +388,7 @@ async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     for key in (
         "charger_unsub", "charger_pending_unsub", "charger_timer_unsub",
         "appliance_unsub", "appliance_timer_unsub", "heatpump_timer_unsub",
+        "heatpump_daily_unsub", "heatpump_daily_timer_unsub", "heatpump_daily_safety_unsub",
     ):
         if state.get(key):
             state[key]()
@@ -1646,6 +1657,22 @@ HEATPUMP_FIELDS = (
 )
 
 
+def _heatpump_meta(entry: ConfigEntry) -> dict[str, Any]:
+    """Metadata-envelope voor /readings én /daily: zelfde warmtepomp, zelfde id."""
+    def _get(key, default=None):
+        return entry.options.get(key, entry.data.get(key, default))
+
+    return hp.build_meta(
+        entry.entry_id,
+        external_id=_get(CONF_HEATPUMP_EXTERNAL_ID),
+        name=_get(CONF_HEATPUMP_NAME),
+        brand=_get(CONF_HEATPUMP_BRAND),
+        model=_get(CONF_HEATPUMP_MODEL),
+        kind=_get(CONF_HEATPUMP_KIND) or hp.KIND_FULL,
+        rated_power_kw=_get(CONF_HEATPUMP_RATED_POWER),
+    )
+
+
 def _maybe_start_heatpump_push(hass: HomeAssistant, entry: ConfigEntry) -> None:
     """Warmtepomp → `POST /v1/me/heatpump/readings`, elke 30 s een batch.
 
@@ -1675,15 +1702,7 @@ def _maybe_start_heatpump_push(hass: HomeAssistant, entry: ConfigEntry) -> None:
         (field, eid) for field, key in HEATPUMP_FIELDS
         if (eid := _get(key)) and not (field == "boiler_active" and kind != hp.KIND_HYBRID)
     ]
-    meta = hp.build_meta(
-        entry.entry_id,
-        external_id=_get(CONF_HEATPUMP_EXTERNAL_ID),
-        name=_get(CONF_HEATPUMP_NAME),
-        brand=_get(CONF_HEATPUMP_BRAND),
-        model=_get(CONF_HEATPUMP_MODEL),
-        kind=kind,
-        rated_power_kw=_get(CONF_HEATPUMP_RATED_POWER),
-    )
+    meta = _heatpump_meta(entry)
 
     state = hass.data[DOMAIN][entry.entry_id]
     client: SlimHuysClient = state["client"]
@@ -1823,6 +1842,202 @@ def _maybe_start_heatpump_push(hass: HomeAssistant, entry: ConfigEntry) -> None:
 
     state["heatpump_timer_unsub"] = async_track_time_interval(
         hass, _tick, timedelta(seconds=HEATPUMP_INTERVAL)
+    )
+
+
+def _maybe_start_heatpump_daily_push(hass: HomeAssistant, entry: ConfigEntry) -> None:
+    """Dagcijfers van myVAILLANT (myPyllant) → `POST /v1/me/heatpump/daily`.
+
+    De sensoren tonen het lopende totaal van vandaag (reset om middernacht).
+    `hp.DailyTracker` onthoudt per sensor vandaag en gisteren, zodat gisteren
+    na middernacht nog één keer compleet meegaat. Gepusht wordt:
+    - na een state-change van een gekozen sensor, hooguit eens per 5 minuten
+      (wat binnen die 5 minuten binnenkomt pakt de minuut-tick op);
+    - elk uur alles wat we weten, als vangnet;
+    - na middernacht gisteren nog één keer.
+    De server houdt per veld het maximum aan, dus herhalen is veilig.
+
+    Foutafhandeling als de warmtepomp-push, met dezelfde Reparaties-meldingen
+    (zelfde sleutel, zelfde warmtepomp, dus ook dezelfde oorzaak).
+    """
+    def _get(key, default=None):
+        return entry.options.get(key, entry.data.get(key, default))
+
+    if not _get(CONF_HEATPUMP_ENABLED, False):
+        return
+
+    ent_reg = er.async_get(hass)
+    sources: list[tuple[str, str]] = []
+    for field, key in HEATPUMP_DAILY_FIELDS:
+        for ref in _get(key) or []:
+            entity_id = er.async_resolve_entity_id(ent_reg, ref)
+            if not entity_id:
+                _LOGGER.warning(
+                    "Warmtepomp-dagcijfers: een gekozen sensor bestaat niet meer (%s); "
+                    "overgeslagen. Kies 'm opnieuw onder SlimHuys → Opties.",
+                    ref,
+                )
+                continue
+            if (field, entity_id) not in sources:
+                sources.append((field, entity_id))
+    if not sources:
+        return
+
+    meta = _heatpump_meta(entry)
+    state = hass.data[DOMAIN][entry.entry_id]
+    client: SlimHuysClient = state["client"]
+    tracker = hp.DailyTracker()
+    by_entity: dict[str, list[str]] = {}
+    for field, entity_id in sources:
+        by_entity.setdefault(entity_id, []).append(field)
+    issue_ids = {
+        "ambiguous": f"ambiguous_heat_pump_{entry.entry_id}",
+        "auth": f"heat_pump_auth_{entry.entry_id}",
+    }
+    push_state: dict[str, Any] = {
+        "last_attempt": 0.0,
+        "in_flight": False,
+        "blocked": None,  # "ambiguous" | "auth" | "missing" | None
+        "warned_rejected": False,
+    }
+
+    _LOGGER.info("Warmtepomp-dagcijfers (myVAILLANT) actief, %d sensor(en)", len(sources))
+
+    def _today():
+        return datetime.now(hp.NL_TZ).date()
+
+    def _observe(entity_ids) -> None:
+        today = _today()
+        tracker.roll(today)
+        for entity_id in entity_ids:
+            s = hass.states.get(entity_id)
+            if s is None:
+                continue
+            reading = hp.read_daily(
+                s.state,
+                s.attributes.get("unit_of_measurement"),
+                s.attributes.get("last_reset"),
+                s.last_updated,
+            )
+            if reading is None:
+                continue
+            for field in by_entity.get(entity_id, ()):
+                tracker.observe(field, entity_id, reading[0], reading[1], today)
+
+    def _current_interval() -> float:
+        if push_state["blocked"]:
+            return PUSH_BLOCKED_RETRY_INTERVAL
+        return float(HEATPUMP_DAILY_MIN_INTERVAL)
+
+    def _unblock() -> None:
+        blocked = push_state["blocked"]
+        if not blocked:
+            return
+        if blocked in issue_ids:
+            ir.async_delete_issue(hass, DOMAIN, issue_ids[blocked])
+        _LOGGER.info("SlimHuys accepteert de warmtepomp-dagcijfers weer.")
+        push_state["blocked"] = None
+
+    def _block(reason: str, err: SlimHuysApiError) -> None:
+        first = push_state["blocked"] != reason
+        push_state["blocked"] = reason
+        if reason == "missing":
+            if first:
+                _LOGGER.info(
+                    "SlimHuys kent de dagcijfers-push nog niet (404); nieuwe poging over %d minuten.",
+                    int(PUSH_BLOCKED_RETRY_INTERVAL // 60),
+                )
+            return
+        if first:
+            _LOGGER.error(
+                "SlimHuys weigert de warmtepomp-dagcijfers (%s). Zie Instellingen → Reparaties; "
+                "er volgt elke %d minuten een nieuwe poging.",
+                "meerdere warmtepompen, vul het serienummer in"
+                if reason == "ambiguous" else "API-sleutel ongeldig of zonder schrijfrecht",
+                int(PUSH_BLOCKED_RETRY_INTERVAL // 60),
+            )
+        else:
+            _LOGGER.debug("Warmtepomp-dagcijfers nog steeds geblokkeerd: %s", err)
+        ir.async_create_issue(
+            hass,
+            DOMAIN,
+            issue_ids[reason],
+            is_fixable=False,
+            severity=ir.IssueSeverity.WARNING if reason == "ambiguous" else ir.IssueSeverity.ERROR,
+            translation_key="ambiguous_heat_pump" if reason == "ambiguous" else "heat_pump_auth",
+            learn_more_url="https://slimhuys.nl/app/warmtepomp",
+        )
+
+    async def _flush() -> None:
+        if push_state["in_flight"] or not tracker.has_dirty:
+            return
+        if push_state["last_attempt"] and (
+            monotonic() - push_state["last_attempt"] < _current_interval()
+        ):
+            return
+        today = _today()
+        dates = tracker.take_dirty()
+        days = tracker.build(dates, today)
+        if not days:
+            return  # alles buiten de grenzen of leeg: niets te sturen
+        push_state["in_flight"] = True
+        push_state["last_attempt"] = monotonic()
+        try:
+            await client.push_heatpump_daily(days, meta, hp.DAILY_SOURCE_MYVAILLANT)
+            _unblock()
+        except SlimHuysApiError as err:
+            outcome = hp.classify_error(err.status, str(err))
+            if outcome == "rejected":
+                # Opnieuw sturen helpt niet; deze dagen gaan pas weer mee
+                # als er een nieuwe waarde (of het uur-vangnet) komt.
+                if not push_state["warned_rejected"]:
+                    _LOGGER.warning(
+                        "SlimHuys weigerde warmtepomp-dagcijfers (422): %s", err
+                    )
+                    push_state["warned_rejected"] = True
+                return
+            tracker.mark_dirty(dates)
+            if outcome in ("auth", "ambiguous", "missing"):
+                _block(outcome, err)
+                return
+            _LOGGER.debug("Warmtepomp-dagcijfers faalden, nieuwe poging over 5 minuten: %s", err)
+        except Exception as err:  # noqa: BLE001
+            tracker.mark_dirty(dates)
+            _LOGGER.warning("Onverwachte fout in warmtepomp-dagcijfers: %s", err)
+        finally:
+            push_state["in_flight"] = False
+
+    @callback
+    def _on_state_change(event) -> None:
+        entity_id = event.data.get("entity_id")
+        if entity_id not in by_entity:
+            return
+        _observe([entity_id])
+        hass.async_create_task(_flush())
+
+    async def _tick(_now=None) -> None:
+        """Elke minuut: dagwissel verwerken en wat klaarstaat versturen."""
+        tracker.roll(_today())
+        await _flush()
+
+    async def _safety(_now=None) -> None:
+        """Elk uur: alles opnieuw lezen en alles wat we weten nog eens sturen."""
+        _observe(list(by_entity))
+        tracker.mark_all_dirty(_today())
+        await _flush()
+
+    # Meteen een eerste keer, zodat SlimHuys de cijfers niet pas na een uur ziet.
+    _observe(list(by_entity))
+    hass.async_create_task(_flush())
+
+    state["heatpump_daily_unsub"] = async_track_state_change_event(
+        hass, list(by_entity), _on_state_change
+    )
+    state["heatpump_daily_timer_unsub"] = async_track_time_interval(
+        hass, _tick, timedelta(seconds=HEATPUMP_DAILY_TICK)
+    )
+    state["heatpump_daily_safety_unsub"] = async_track_time_interval(
+        hass, _safety, timedelta(seconds=HEATPUMP_DAILY_SAFETY_INTERVAL)
     )
 
 

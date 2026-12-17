@@ -290,6 +290,32 @@ CONF_HEATPUMP_EXTERNAL_ID = "heatpump_external_id"
 # vermogen zelf maar ongeveer eens per minuut.
 HEATPUMP_INTERVAL = 30
 
+# Dagcijfers van de fabrikant (myVAILLANT via myPyllant) →
+# `POST /v1/me/heatpump/daily`. Per veld een lijst sensoren (registry-UUID's,
+# zoals bij de apparaten), want buitenunit en hydraulisch station hebben elk
+# een eigen sensor en die tellen we op. Lege lijst = veld niet gebruiken.
+CONF_HEATPUMP_DAILY_ELECTRIC_HEATING = "heatpump_daily_electric_heating"
+CONF_HEATPUMP_DAILY_ELECTRIC_DHW = "heatpump_daily_electric_dhw"
+CONF_HEATPUMP_DAILY_ELECTRIC_COOLING = "heatpump_daily_electric_cooling"
+CONF_HEATPUMP_DAILY_HEAT_HEATING = "heatpump_daily_heat_heating"
+CONF_HEATPUMP_DAILY_HEAT_DHW = "heatpump_daily_heat_dhw"
+CONF_HEATPUMP_DAILY_HEAT_COOLING = "heatpump_daily_heat_cooling"
+# Payload-veld (`heatpump.DAILY_FIELDS`) → config-sleutel.
+HEATPUMP_DAILY_FIELDS = (
+    ("electric_heating_kwh", CONF_HEATPUMP_DAILY_ELECTRIC_HEATING),
+    ("electric_dhw_kwh", CONF_HEATPUMP_DAILY_ELECTRIC_DHW),
+    ("electric_cooling_kwh", CONF_HEATPUMP_DAILY_ELECTRIC_COOLING),
+    ("heat_heating_kwh", CONF_HEATPUMP_DAILY_HEAT_HEATING),
+    ("heat_dhw_kwh", CONF_HEATPUMP_DAILY_HEAT_DHW),
+    ("heat_cooling_kwh", CONF_HEATPUMP_DAILY_HEAT_COOLING),
+)
+# Hooguit eens per 5 minuten een push (contract); de bron ververst toch maar
+# eens per uur. Elke minuut kijken of er iets klaarstaat, elk uur als
+# vangnet alles opnieuw.
+HEATPUMP_DAILY_MIN_INTERVAL = 300
+HEATPUMP_DAILY_TICK = 60
+HEATPUMP_DAILY_SAFETY_INTERVAL = 3600
+
 # Eenheden waaraan een energie-sensor te herkennen is. Een vermogens-veld met
 # zo'n eenheid is een verkeerd gekozen sensor, geen vermogen.
 ENERGY_UNITS = ("wh", "kwh", "mwh", "watt-hour", "watthour", "kilowatt-hour", "megawatt-hour")

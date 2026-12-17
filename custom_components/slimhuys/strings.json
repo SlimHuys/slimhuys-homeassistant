@@ -248,6 +248,18 @@
           "heatpump_rated_power_kw": "Rated heat output (kW)"
         }
       },
+      "heatpump_daily": {
+        "title": "Heat pump: daily figures from myVAILLANT (optional)",
+        "description": "Send the daily totals from the Vaillant cloud to SlimHuys, so the app can show a COP \"according to Vaillant\" even when your heat pump does not report heat output (for example via EEBUS). You need the myPyllant integration (myVAILLANT) in Home Assistant.\n\nPick the \"Consumed Electrical Energy …\" and \"Heat Generated …\" sensors per mode. Pick several sensors in one field to add them up, for example the outdoor unit and the hydraulic station. Found myPyllant sensors are filled in already; check them. Leave everything empty to skip.\n\nThe heat is an estimate by the heat pump itself, not a measurement. Vaillant updates at most once an hour and about 1.5 hours late, so the last hour of a day may be missing from its total.",
+        "data": {
+          "heatpump_daily_electric_heating": "Electricity used today, heating (Wh/kWh)",
+          "heatpump_daily_electric_dhw": "Electricity used today, hot water (Wh/kWh)",
+          "heatpump_daily_electric_cooling": "Electricity used today, cooling (Wh/kWh)",
+          "heatpump_daily_heat_heating": "Heat generated today, heating (Wh/kWh)",
+          "heatpump_daily_heat_dhw": "Heat generated today, hot water (Wh/kWh)",
+          "heatpump_daily_heat_cooling": "Heat generated today, cooling (Wh/kWh)"
+        }
+      },
       "appliances": {
         "title": "Appliances (optional)",
         "description": "Push individual appliances with energy metering to SlimHuys, for example IKEA Matter plugs, Shelly plugs or any smart plug Home Assistant reads. SlimHuys shows them per appliance; you link each one to a group in your fuse box on slimhuys.nl under Group meters.\n\nPick the power sensor (W or kW) of each appliance. The energy counter on the same device is found automatically; without one only the power is sent. Only what you pick here is sent. Leave the list empty to switch this off.",
@@ -269,7 +281,8 @@
       "heatpump_power_required": "Pick the sensor with the electrical power of the heat pump, or turn the heat pump push off.",
       "heatpump_power_is_energy": "This is an energy counter (Wh/kWh), not power. Pick a sensor in W or kW.",
       "heatpump_energy_is_power": "This is a power sensor (W/kW), not a kWh counter. Pick a sensor in Wh or kWh.",
-      "heatpump_boiler_needs_hybrid": "A gas boiler only applies to a hybrid heat pump. Set the type to hybrid or clear this field."
+      "heatpump_boiler_needs_hybrid": "A gas boiler only applies to a hybrid heat pump. Set the type to hybrid or clear this field.",
+      "heatpump_daily_not_energy": "Not every chosen sensor is an energy sensor (Wh, kWh or MWh). Pick the daily totals of myPyllant, not a power or temperature sensor."
     }
   },
   "services": {

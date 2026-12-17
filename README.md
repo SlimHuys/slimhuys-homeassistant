@@ -319,6 +319,65 @@ Hoe de push werkt:
 De pagina **Warmtepomp** verschijnt op slimhuys.nl zodra de eerste meting
 binnen is.
 
+### Dagcijfers van myVAILLANT (v1.20.0)
+
+Geeft je warmtepomp zelf geen afgegeven warmte door (zoals de Vaillant VR940
+via EEBUS), dan kan SlimHuys toch een COP tonen met de **dagcijfers uit de
+Vaillant-cloud**. Daarvoor heb je de HA-integratie
+[myPyllant](https://github.com/signalkraft/mypyllant-component) (myVAILLANT)
+nodig. In de app staat zo'n COP altijd als **"volgens Vaillant"**: de warmte
+is een **schatting van de warmtepomp zelf**, geen meting, en SlimHuys mengt
+hem nooit met gemeten warmte.
+
+Instellen via **SlimHuys → Opties → Warmtepomp → Dagcijfers van myVAILLANT**.
+Die stap verschijnt direct na Warmtepomp, alleen als de warmtepomp-push aan
+staat (de dagcijfers horen bij dezelfde warmtepomp en gaan met hetzelfde
+serienummer/id mee).
+
+| Veld | myPyllant-sensor |
+|---|---|
+| Stroomverbruik vandaag, verwarmen | `… Consumed Electrical Energy Heating` |
+| Stroomverbruik vandaag, tapwater | `… Consumed Electrical Energy Domestic Hot Water` |
+| Stroomverbruik vandaag, koelen | `… Consumed Electrical Energy Cooling` |
+| Opgewekte warmte vandaag, verwarmen | `… Heat Generated Heating` |
+| Opgewekte warmte vandaag, tapwater | `… Heat Generated Domestic Hot Water` |
+| Opgewekte warmte vandaag, koelen | `… Heat Generated Cooling` |
+
+- Elk veld is optioneel en mag **meerdere sensoren** hebben; die worden
+  opgeteld. Nodig als je naast de buitenunit een hydraulisch station hebt dat
+  óók "Consumed Electrical Energy" meet. Kies beide.
+- **Automatisch ingevuld**: zolang je hier nog niets opsloeg, stelt de stap de
+  gevonden myPyllant-sensoren voor (herkend aan de naam; "Earned Environment
+  Energy" blijft buiten beschouwing). Controleer ze en bevestig. Een eenmaal
+  opgeslagen keuze, ook een lege, wordt niet meer overschreven.
+- Alleen sensoren met een **energie-eenheid** (Wh, kWh of MWh); Wh en MWh
+  worden kWh.
+
+Hoe het werkt:
+
+- De sensoren tonen het lopende totaal van **vandaag** en springen om
+  middernacht terug naar 0. De dag waar een waarde bij hoort komt uit het
+  attribuut `last_reset` (begin van de dag, omgezet naar Nederlandse tijd),
+  niet uit de klok: vlak na middernacht staat er soms nog het totaal van
+  gisteren. Zonder `last_reset` geldt de dag van de laatste wijziging.
+- Per sensor onthoudt de integratie het hoogste totaal van vandaag en
+  gisteren. Na middernacht gaat gisteren nog één keer compleet mee, ook als
+  een van de sensoren al gereset is. Sensoren tellen alleen op als ze bij
+  dezelfde dag horen.
+- Push bij elke wijziging (hooguit eens per 5 minuten) en elk uur als vangnet
+  naar `POST /v1/me/heatpump/daily`. De server bewaart per veld het hoogste
+  dagtotaal, dus herhalen kan geen kwaad.
+- `unavailable`/`unknown` gaat niet mee (nooit als 0). Een dagtotaal boven
+  500 kWh stroom of 2500 kWh warmte is een leesfout en wordt weggelaten.
+- Vaillant ververst hooguit eens per uur en levert een uur pas ± 30 minuten
+  na afloop: het totaal van vandaag loopt tot ± 1,5 uur achter, en **het
+  laatste uur van de dag (23–24 uur) kan in het dagtotaal ontbreken**.
+- Fouten als bij de warmtepomp-push: ongeldige API-sleutel of meerdere
+  warmtepompen zonder serienummer geeft dezelfde melding onder Reparaties en
+  één poging per 15 minuten; een geweigerde batch (422) wordt overgeslagen;
+  kent de server het endpoint nog niet (404), dan wacht de push stil 15
+  minuten.
+
 ### Prijsarrays voor dashboards
 
 `prijzen_vandaag` en `prijzen_morgen` stellen de hele dag als attributen beschikbaar — compatibel met ApexCharts-Card, Energy Tariff Card en andere community-cards die de Nordpool/ENTSO-e-conventie volgen:

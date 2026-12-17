@@ -257,6 +257,68 @@ gewoon doorlopen.
 
 Het apparaat verschijnt op slimhuys.nl zodra de eerste meting binnen is.
 
+## Warmtepomp (v1.19.0)
+
+Stuur je warmtepomp door naar SlimHuys: **volledig elektrisch of hybride**
+(warmtepomp naast een cv-ketel). SlimHuys toont dan het stroomverbruik per
+kwartier, per stand (verwarmen, tapwater) en, als je de afgegeven warmte kunt
+meten, de COP. SlimHuys leest de warmtepomp alleen uit; aansturen zit er
+bewust (nog) niet in.
+
+Instellen via **SlimHuys → Opties → Warmtepomp** (de stap vóór Apparaten).
+De stap staat er altijd; laat de schakelaar uit als je 'm niet gebruikt.
+
+| Veld | Verplicht | Opmerking |
+|---|---|---|
+| Type | ja | volledig elektrisch of hybride |
+| Elektrisch vermogen nu | ja | W of kW (kW wordt W) |
+| Afgegeven warmte nu | nee | thermisch vermogen, W of kW |
+| Stroomverbruik totaal, afgegeven warmte totaal | nee | kWh-tellers; Wh en MWh worden kWh |
+| Stand | nee | sensor of select (vrije tekst), thermostaat (`climate`, via `hvac_action`) of `water_heater` |
+| Buiten-, aanvoer-, retour-, tapwater-, kamertemperatuur | nee | sensoren in °C (°F en K worden omgerekend); kamer- en tapwatertemperatuur mogen ook uit een thermostaat of boiler komen |
+| Kamer-setpoint | nee | sensor, number of thermostaat (`temperature`) |
+| Cv-ketel brandt | nee | binary sensor, **alleen bij hybride** |
+| Naam, merk, model, nominaal vermogen (kW) | nee | metadata |
+| Serienummer | nee | pas nodig bij een tweede warmtepomp, zie hieronder |
+
+Zonder warmtemeting (vermogen of teller) is er geen COP; dat is normaal. De
+Vaillant VR940 geeft bijvoorbeeld geen warmte door via EEBUS.
+
+**Stand**: de integratie stuurt de tekst van je entity door (bijv.
+`hot_water`, `Verwarmen`, `defrosting`) en SlimHuys vertaalt die naar
+verwarmen, tapwater, koelen, ontdooien, stand-by of uit. Een thermostaat
+levert `hvac_action` (wat de pomp nú doet), niet de ingestelde modus.
+
+**Automatisch ingevuld met de SlimHuys EEBUS-add-on.** Draai je de
+[SlimHuys EEBUS-add-on](https://github.com/SlimHuys/slimhuys-eebus) (Vaillant
+aroTHERM via de VR940), dan vult deze stap de eerste keer vermogen, buiten-,
+tapwater- en kamertemperatuur, het kamer-setpoint (van de thermostaat) en merk
+en model al in. Controleer ze en zet de schakelaar aan. Andere merken worden
+niet geraden: kies de entiteiten van je eigen integratie.
+
+Hoe de push werkt:
+
+- Elke 30 seconden één meting; die gaan in één request naar SlimHuys. Ook als
+  er niets verandert, zodat een warmtepomp die uren stilstaat niet als
+  verdwenen geldt.
+- Een waarde die `unavailable` of `unknown` is gaat niet mee (nooit als 0).
+  Zonder elektrisch vermogen valt de hele meting weg. Temperaturen buiten een
+  redelijk bereik (bijv. aanvoer boven 99 °C) gaan ook niet mee, zodat één
+  uitschieter niet de hele batch laat weigeren.
+- Bij een storing blijven de metingen bewaard (hooguit twee uur) en gaan ze
+  mee met de volgende geslaagde push; het tempo zakt dan terug (backoff).
+- **Meerdere warmtepompen** zonder serienummer (`422 ambiguous-heat-pump`) of
+  een **ongeldige API-sleutel** (401/403): je krijgt een melding onder
+  Instellingen → Reparaties en de push probeert het nog maar eens per 15
+  minuten. Zodra SlimHuys de push weer accepteert verdwijnt de melding
+  vanzelf; herladen hoeft niet.
+- Zonder serienummer gebruikt de integratie een vast id per installatie
+  (`ha-<entry-id>-heatpump`), zodat dezelfde warmtepomp na een herstart
+  dezelfde blijft.
+
+De pagina **Warmtepomp** verschijnt op slimhuys.nl zodra de eerste meting
+binnen is.
+
 ### Prijsarrays voor dashboards
 
 `prijzen_vandaag` en `prijzen_morgen` stellen de hele dag als attributen beschikbaar — compatibel met ApexCharts-Card, Energy Tariff Card en andere community-cards die de Nordpool/ENTSO-e-conventie volgen:

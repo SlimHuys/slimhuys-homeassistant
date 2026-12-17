@@ -34,6 +34,7 @@ from .appliances import (
     pick_energy_sensor,
     power_w,
 )
+from . import heatpump as hp
 from .const import (
     APPLIANCE_FLUSH_INTERVAL,
     CONF_APPLIANCES,
@@ -95,6 +96,26 @@ from .const import (
     CONF_CHARGER_SESSION,
     CONF_CHARGER_STATUS,
     CONF_CHARGER_TOTAL,
+    CONF_HEATPUMP_BOILER,
+    CONF_HEATPUMP_BRAND,
+    CONF_HEATPUMP_DHW_TEMP,
+    CONF_HEATPUMP_ELECTRIC_TOTAL,
+    CONF_HEATPUMP_ENABLED,
+    CONF_HEATPUMP_EXTERNAL_ID,
+    CONF_HEATPUMP_FLOW_TEMP,
+    CONF_HEATPUMP_HEAT_POWER,
+    CONF_HEATPUMP_HEAT_TOTAL,
+    CONF_HEATPUMP_KIND,
+    CONF_HEATPUMP_MODE,
+    CONF_HEATPUMP_MODEL,
+    CONF_HEATPUMP_NAME,
+    CONF_HEATPUMP_OUTDOOR_TEMP,
+    CONF_HEATPUMP_POWER,
+    CONF_HEATPUMP_RATED_POWER,
+    CONF_HEATPUMP_RETURN_TEMP,
+    CONF_HEATPUMP_ROOM_SETPOINT,
+    CONF_HEATPUMP_ROOM_TEMP,
+    HEATPUMP_INTERVAL,
     CONF_SOLAR_CAPACITY,
     CONF_SOLAR_ENABLED,
     CONF_SOLAR_EXTERNAL_ID,
@@ -252,6 +273,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         "charger_timer_unsub": None,
         "appliance_unsub": None,
         "appliance_timer_unsub": None,
+        "heatpump_timer_unsub": None,
     }
 
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
@@ -293,6 +315,9 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     # Losse apparaten (stekkers met energiemeting) — alleen wat de gebruiker
     # zelf in de opties koos.
     _maybe_start_appliance_push(hass, entry)
+
+    # Warmtepomp (volledig of hybride): meten, niet sturen.
+    _maybe_start_heatpump_push(hass, entry)
 
     # Service push_reading: voor users die liever zelf via automation pushen
     if not hass.services.has_service(DOMAIN, SERVICE_PUSH_READING):
@@ -352,7 +377,7 @@ async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         state["solar_timer_unsub"]()
     for key in (
         "charger_unsub", "charger_pending_unsub", "charger_timer_unsub",
-        "appliance_unsub", "appliance_timer_unsub",
+        "appliance_unsub", "appliance_timer_unsub", "heatpump_timer_unsub",
     ):
         if state.get(key):
             state[key]()
@@ -365,7 +390,10 @@ async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     # dan zet de eerste push na de reload 'm meteen terug. Andersom zou een
     # verwijderde integratie een melding achterlaten die niemand meer kwijtraakt.
     # async_delete_issue op een onbekend id is een no-op.
-    for key in ("ambiguous_battery", "solar_source_conflict"):
+    for key in (
+        "ambiguous_battery", "solar_source_conflict",
+        "ambiguous_heat_pump", "heat_pump_auth",
+    ):
         ir.async_delete_issue(hass, DOMAIN, f"{key}_{entry.entry_id}")
 
     unload_ok = await hass.config_entries.async_unload_platforms(entry, PLATFORMS)
@@ -1598,6 +1626,203 @@ def _maybe_start_appliance_push(hass: HomeAssistant, entry: ConfigEntry) -> None
     )
     state["appliance_timer_unsub"] = async_track_time_interval(
         hass, _tick, timedelta(seconds=APPLIANCE_FLUSH_INTERVAL)
+    )
+
+
+# Payload-veld → config-sleutel van de entity waar het uit komt.
+HEATPUMP_FIELDS = (
+    ("power_w", CONF_HEATPUMP_POWER),
+    ("heat_power_w", CONF_HEATPUMP_HEAT_POWER),
+    ("electric_kwh_total", CONF_HEATPUMP_ELECTRIC_TOTAL),
+    ("heat_kwh_total", CONF_HEATPUMP_HEAT_TOTAL),
+    ("mode", CONF_HEATPUMP_MODE),
+    ("outdoor_temp_c", CONF_HEATPUMP_OUTDOOR_TEMP),
+    ("flow_temp_c", CONF_HEATPUMP_FLOW_TEMP),
+    ("return_temp_c", CONF_HEATPUMP_RETURN_TEMP),
+    ("dhw_temp_c", CONF_HEATPUMP_DHW_TEMP),
+    ("room_temp_c", CONF_HEATPUMP_ROOM_TEMP),
+    ("room_setpoint_c", CONF_HEATPUMP_ROOM_SETPOINT),
+    ("boiler_active", CONF_HEATPUMP_BOILER),
+)
+
+
+def _maybe_start_heatpump_push(hass: HomeAssistant, entry: ConfigEntry) -> None:
+    """Warmtepomp → `POST /v1/me/heatpump/readings`, elke 30 s een batch.
+
+    Anders dan de batterij geen push per state-change: elke 30 s één sample in
+    een buffer, en die buffer gaat in één request de deur uit zodra het
+    interval (of de backoff) dat toelaat. Bij een storing blijven de samples
+    bewaard (hooguit twee uur) en komen ze met de volgende geslaagde push mee.
+
+    401/403 en 422 `ambiguous-heat-pump` zijn geen storing maar iets wat de
+    gebruiker moet oplossen: dan een melding onder Reparaties en nog maar één
+    poging per 15 minuten, net als `ambiguous-battery`. Zodra een push weer
+    slaagt verdwijnt de melding vanzelf.
+    """
+    def _get(key, default=None):
+        return entry.options.get(key, entry.data.get(key, default))
+
+    if not _get(CONF_HEATPUMP_ENABLED, False):
+        return
+    if not _get(CONF_HEATPUMP_POWER):
+        _LOGGER.warning(
+            "Warmtepomp-push staat aan maar mist de sensor voor elektrisch vermogen; overgeslagen"
+        )
+        return
+
+    kind = _get(CONF_HEATPUMP_KIND) or hp.KIND_FULL
+    sources = [
+        (field, eid) for field, key in HEATPUMP_FIELDS
+        if (eid := _get(key)) and not (field == "boiler_active" and kind != hp.KIND_HYBRID)
+    ]
+    meta = hp.build_meta(
+        entry.entry_id,
+        external_id=_get(CONF_HEATPUMP_EXTERNAL_ID),
+        name=_get(CONF_HEATPUMP_NAME),
+        brand=_get(CONF_HEATPUMP_BRAND),
+        model=_get(CONF_HEATPUMP_MODEL),
+        kind=kind,
+        rated_power_kw=_get(CONF_HEATPUMP_RATED_POWER),
+    )
+
+    state = hass.data[DOMAIN][entry.entry_id]
+    client: SlimHuysClient = state["client"]
+    buffer = hp.ReadingBuffer()
+    issue_ids = {
+        "ambiguous": f"ambiguous_heat_pump_{entry.entry_id}",
+        "auth": f"heat_pump_auth_{entry.entry_id}",
+    }
+    push_state: dict[str, Any] = {
+        "last_attempt": 0.0,
+        "failures": 0,
+        "in_flight": False,
+        "blocked": None,  # "ambiguous" | "auth" | "missing" | None
+        "warned_rejected": False,
+    }
+
+    _LOGGER.info(
+        "Warmtepomp-push actief (%s, %d entiteit(en))", meta["kind"], len(sources)
+    )
+
+    def _current_interval() -> float:
+        if push_state["blocked"]:
+            return PUSH_BLOCKED_RETRY_INTERVAL
+        if not push_state["failures"]:
+            return float(HEATPUMP_INTERVAL)
+        return min(
+            HEATPUMP_INTERVAL * 2 ** push_state["failures"], PUSH_BACKOFF_MAX_INTERVAL
+        )
+
+    def _sample() -> dict[str, Any] | None:
+        temp_unit = hass.config.units.temperature_unit
+        values: dict[str, Any] = {}
+        for field, eid in sources:
+            s = hass.states.get(eid)
+            if s is None:
+                continue
+            values[field] = hp.read_value(field, eid, s.state, dict(s.attributes), temp_unit)
+        return hp.build_reading(_now_iso(), values, kind)
+
+    def _unblock() -> None:
+        blocked = push_state["blocked"]
+        if not blocked:
+            return
+        if blocked in issue_ids:
+            ir.async_delete_issue(hass, DOMAIN, issue_ids[blocked])
+        _LOGGER.info("SlimHuys accepteert de warmtepomp-push weer.")
+        push_state["blocked"] = None
+
+    def _block(reason: str, err: SlimHuysApiError) -> None:
+        first = push_state["blocked"] != reason
+        push_state["blocked"] = reason
+        if reason == "missing":
+            if first:
+                _LOGGER.info(
+                    "SlimHuys kent de warmtepomp-push nog niet (404); nieuwe poging over %d minuten.",
+                    int(PUSH_BLOCKED_RETRY_INTERVAL // 60),
+                )
+            return
+        if first:
+            _LOGGER.error(
+                "SlimHuys weigert de warmtepomp-push (%s). Zie Instellingen → Reparaties; "
+                "er volgt elke %d minuten een nieuwe poging.",
+                "meerdere warmtepompen, vul het serienummer in"
+                if reason == "ambiguous" else "API-sleutel ongeldig of zonder schrijfrecht",
+                int(PUSH_BLOCKED_RETRY_INTERVAL // 60),
+            )
+        else:
+            _LOGGER.debug("Warmtepomp-push nog steeds geblokkeerd: %s", err)
+        ir.async_create_issue(
+            hass,
+            DOMAIN,
+            issue_ids[reason],
+            is_fixable=False,
+            severity=ir.IssueSeverity.WARNING if reason == "ambiguous" else ir.IssueSeverity.ERROR,
+            translation_key="ambiguous_heat_pump" if reason == "ambiguous" else "heat_pump_auth",
+            learn_more_url="https://slimhuys.nl/app/warmtepomp",
+        )
+
+    async def _flush() -> None:
+        if push_state["in_flight"] or not len(buffer):
+            return
+        if push_state["last_attempt"] and (
+            monotonic() - push_state["last_attempt"] < _current_interval()
+        ):
+            return
+        batch = buffer.take()
+        push_state["in_flight"] = True
+        push_state["last_attempt"] = monotonic()
+        try:
+            await client.push_heatpump_readings(batch, meta)
+            _unblock()
+            if push_state["failures"]:
+                _LOGGER.debug(
+                    "SlimHuys warmtepomp-push hersteld na %d fouten", push_state["failures"]
+                )
+                push_state["failures"] = 0
+        except SlimHuysApiError as err:
+            outcome = hp.classify_error(err.status, str(err))
+            if outcome == "rejected":
+                # De server keurt deze batch af; opnieuw sturen helpt niet.
+                # Weggooien en het tempo terugschroeven zoals bij een storing.
+                push_state["failures"] = min(
+                    push_state["failures"] + 1, PUSH_BACKOFF_MAX_FAILURES
+                )
+                if not push_state["warned_rejected"]:
+                    _LOGGER.warning(
+                        "SlimHuys weigerde een batch warmtepomp-metingen (422): %s", err
+                    )
+                    push_state["warned_rejected"] = True
+                return
+            buffer.restore(batch)
+            if outcome in ("auth", "ambiguous", "missing"):
+                _block(outcome, err)
+                return
+            push_state["failures"] = min(
+                push_state["failures"] + 1, PUSH_BACKOFF_MAX_FAILURES
+            )
+            _LOGGER.debug(
+                "SlimHuys warmtepomp-push faalde (poging %d, volgende over %.0fs): %s",
+                push_state["failures"], _current_interval(), err,
+            )
+        except Exception as err:  # noqa: BLE001
+            buffer.restore(batch)
+            push_state["failures"] = min(push_state["failures"] + 1, PUSH_BACKOFF_MAX_FAILURES)
+            _LOGGER.warning("Onverwachte fout in warmtepomp-push: %s", err)
+        finally:
+            push_state["in_flight"] = False
+
+    async def _tick(_now=None) -> None:
+        """Sample nemen, daarna flushen als het interval dat toelaat.
+
+        Ook zonder state-change: een warmtepomp die uren stilstaat op 0 W is
+        informatie, en zonder hartslag ziet SlimHuys 'm als verdwenen.
+        """
+        buffer.add(_sample())
+        await _flush()
+
+    state["heatpump_timer_unsub"] = async_track_time_interval(
+        hass, _tick, timedelta(seconds=HEATPUMP_INTERVAL)
     )
 
 

@@ -223,6 +223,31 @@
           "solar_capacity_kwp": "Vermogen van de installatie (kWp)"
         }
       },
+      "heatpump": {
+        "title": "Warmtepomp (optioneel)",
+        "description": "Stuur je warmtepomp door naar SlimHuys: volledig elektrisch of hybride. Laat de schakelaar uit om deze stap over te slaan.\n\nAlleen het elektrisch vermogen is verplicht (W of kW). De rest is optioneel; waarden die niet beschikbaar zijn gaan niet mee, nooit als 0. Met de afgegeven warmte (vermogen of kWh-teller) kan SlimHuys de COP tonen.\n\nGebruik je de SlimHuys EEBUS-add-on (Vaillant)? Dan staan vermogen en temperaturen al ingevuld; controleer ze en zet de schakelaar aan.\n\nSlimHuys leest de warmtepomp alleen uit en stuurt niets aan.",
+        "data": {
+          "heatpump_enabled": "Warmtepomp doorsturen naar SlimHuys",
+          "heatpump_kind": "Type",
+          "heatpump_power_sensor": "Elektrisch vermogen nu (W of kW, verplicht)",
+          "heatpump_heat_power_sensor": "Afgegeven warmte nu (W of kW)",
+          "heatpump_electric_total_sensor": "Stroomverbruik totaal (kWh-teller)",
+          "heatpump_heat_total_sensor": "Afgegeven warmte totaal (kWh-teller)",
+          "heatpump_mode_entity": "Stand (sensor, select, thermostaat of boiler)",
+          "heatpump_outdoor_temp_sensor": "Buitentemperatuur",
+          "heatpump_flow_temp_sensor": "Aanvoertemperatuur",
+          "heatpump_return_temp_sensor": "Retourtemperatuur",
+          "heatpump_dhw_temp_sensor": "Tapwatertemperatuur",
+          "heatpump_room_temp_sensor": "Kamertemperatuur",
+          "heatpump_room_setpoint_entity": "Kamer-setpoint (sensor, number of thermostaat)",
+          "heatpump_boiler_entity": "Cv-ketel brandt (alleen hybride, binary sensor)",
+          "heatpump_name": "Naam",
+          "heatpump_brand": "Merk (bijv. Vaillant)",
+          "heatpump_model": "Model (bijv. aroTHERM plus)",
+          "heatpump_external_id": "Serienummer (als je meer dan één warmtepomp hebt)",
+          "heatpump_rated_power_kw": "Nominaal thermisch vermogen (kW)"
+        }
+      },
       "appliances": {
         "title": "Apparaten (optioneel)",
         "description": "Stuur losse apparaten met energiemeting door naar SlimHuys, bijvoorbeeld IKEA Matter-stekkers, Shelly-stekkers of elke slimme stekker die Home Assistant uitleest. SlimHuys toont ze per apparaat; op slimhuys.nl koppel je elk apparaat onder Groepmeters aan een groep in je meterkast.\n\nKies per apparaat de vermogenssensor (W of kW). De energieteller op hetzelfde apparaat wordt automatisch gevonden; zonder teller gaat alleen het vermogen mee. Alleen wat je hier kiest wordt verstuurd. Laat de lijst leeg om dit uit te zetten.",
@@ -240,7 +265,11 @@
       "solar_source_required": "Kies een opwek-sensor (vermogen of kWh-teller), of zet de zonnepanelen-push uit.",
       "solar_power_is_energy": "Deze sensor is een energie-teller (Wh/kWh), geen vermogen. Kies een sensor in W of kW; de teller hoort in het kWh-veld hieronder.",
       "solar_total_is_power": "Deze sensor is een vermogen (W/kW), geen kWh-teller. Kies een sensor in kWh of Wh.",
-      "appliance_power_is_energy": "Een van de gekozen sensoren is een energieteller (Wh/kWh), geen vermogen. Kies de sensor in W of kW; de teller wordt automatisch gevonden."
+      "appliance_power_is_energy": "Een van de gekozen sensoren is een energieteller (Wh/kWh), geen vermogen. Kies de sensor in W of kW; de teller wordt automatisch gevonden.",
+      "heatpump_power_required": "Kies de sensor met het elektrisch vermogen van de warmtepomp, of zet de warmtepomp-push uit.",
+      "heatpump_power_is_energy": "Dit is een energieteller (Wh/kWh), geen vermogen. Kies een sensor in W of kW.",
+      "heatpump_energy_is_power": "Dit is een vermogenssensor (W/kW), geen kWh-teller. Kies een sensor in Wh of kWh.",
+      "heatpump_boiler_needs_hybrid": "Een cv-ketel hoort alleen bij een hybride warmtepomp. Zet het type op hybride of maak dit veld leeg."
     }
   },
   "services": {
@@ -293,6 +322,22 @@
     "solar_source_conflict": {
       "title": "De opwek komt al binnen via je omvormer",
       "description": "SlimHuys haalt de opwek van dit huis al op via een koppeling met je omvormer. Twee bronnen voor dezelfde panelen zouden dubbel tellen, dus de push vanuit Home Assistant wordt geweigerd. Er volgt elke 15 minuten een nieuwe poging.\n\nKies één bron: koppel de omvormer los op slimhuys.nl als je de opwek voortaan vanuit Home Assistant wilt sturen, of zet de zonnepanelen-push uit bij de SlimHuys-opties. Zodra de omvormer-koppeling weg is loopt de push vanzelf weer."
+    },
+    "ambiguous_heat_pump": {
+      "title": "SlimHuys kan je warmtepompen niet uit elkaar houden",
+      "description": "SlimHuys kent meer dan één warmtepomp voor dit huis en kan niet bepalen bij welke deze metingen horen. De warmtepomp-push ligt stil en wordt elke 15 minuten opnieuw geprobeerd.\n\nVul het serienummer in bij de SlimHuys-opties (stap Warmtepomp), of verwijder de warmtepomp die je niet meer gebruikt op slimhuys.nl. Zodra één van beide gedaan is loopt de push vanzelf weer; herladen is niet nodig."
+    },
+    "heat_pump_auth": {
+      "title": "SlimHuys weigert de warmtepomp-metingen",
+      "description": "SlimHuys antwoordde 401/403 op de warmtepomp-push: de API-sleutel is niet meer geldig, of de eigenaar ervan mag voor dit huis geen gegevens schrijven. De push ligt stil en wordt elke 15 minuten opnieuw geprobeerd.\n\nMaak op slimhuys.nl een nieuwe API-sleutel (Account → API-sleutels) en voeg de integratie opnieuw toe, of vraag de eigenaar van het huis om schrijfrechten. Zodra SlimHuys de push weer accepteert loopt hij vanzelf door."
+    }
+  },
+  "selector": {
+    "heatpump_kind": {
+      "options": {
+        "volledig": "Volledig elektrisch",
+        "hybride": "Hybride (met cv-ketel)"
+      }
     }
   }
 }

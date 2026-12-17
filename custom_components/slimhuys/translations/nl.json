@@ -248,6 +248,18 @@
           "heatpump_rated_power_kw": "Nominaal thermisch vermogen (kW)"
         }
       },
+      "heatpump_daily": {
+        "title": "Warmtepomp: dagcijfers van myVAILLANT (optioneel)",
+        "description": "Stuur de dagtotalen uit de Vaillant-cloud door naar SlimHuys, zodat de app een COP \"volgens Vaillant\" kan tonen, ook als je warmtepomp zelf geen afgegeven warmte doorgeeft (bijvoorbeeld via EEBUS). Daarvoor heb je de integratie myPyllant (myVAILLANT) in Home Assistant nodig.\n\nKies per stand de sensoren \"Consumed Electrical Energy …\" en \"Heat Generated …\". Kies je meerdere sensoren in één veld, dan worden ze opgeteld, bijvoorbeeld de buitenunit en het hydraulisch station. Gevonden myPyllant-sensoren staan al ingevuld; controleer ze. Laat alles leeg om deze stap over te slaan.\n\nDe warmte is een schatting van de warmtepomp zelf, geen meting. Vaillant ververst hooguit eens per uur en loopt ± 1,5 uur achter, dus het laatste uur van een dag kan in het dagtotaal ontbreken.",
+        "data": {
+          "heatpump_daily_electric_heating": "Stroomverbruik vandaag, verwarmen (Wh/kWh)",
+          "heatpump_daily_electric_dhw": "Stroomverbruik vandaag, tapwater (Wh/kWh)",
+          "heatpump_daily_electric_cooling": "Stroomverbruik vandaag, koelen (Wh/kWh)",
+          "heatpump_daily_heat_heating": "Opgewekte warmte vandaag, verwarmen (Wh/kWh)",
+          "heatpump_daily_heat_dhw": "Opgewekte warmte vandaag, tapwater (Wh/kWh)",
+          "heatpump_daily_heat_cooling": "Opgewekte warmte vandaag, koelen (Wh/kWh)"
+        }
+      },
       "appliances": {
         "title": "Apparaten (optioneel)",
         "description": "Stuur losse apparaten met energiemeting door naar SlimHuys, bijvoorbeeld IKEA Matter-stekkers, Shelly-stekkers of elke slimme stekker die Home Assistant uitleest. SlimHuys toont ze per apparaat; op slimhuys.nl koppel je elk apparaat onder Groepmeters aan een groep in je meterkast.\n\nKies per apparaat de vermogenssensor (W of kW). De energieteller op hetzelfde apparaat wordt automatisch gevonden; zonder teller gaat alleen het vermogen mee. Alleen wat je hier kiest wordt verstuurd. Laat de lijst leeg om dit uit te zetten.",
@@ -269,7 +281,8 @@
       "heatpump_power_required": "Kies de sensor met het elektrisch vermogen van de warmtepomp, of zet de warmtepomp-push uit.",
       "heatpump_power_is_energy": "Dit is een energieteller (Wh/kWh), geen vermogen. Kies een sensor in W of kW.",
       "heatpump_energy_is_power": "Dit is een vermogenssensor (W/kW), geen kWh-teller. Kies een sensor in Wh of kWh.",
-      "heatpump_boiler_needs_hybrid": "Een cv-ketel hoort alleen bij een hybride warmtepomp. Zet het type op hybride of maak dit veld leeg."
+      "heatpump_boiler_needs_hybrid": "Een cv-ketel hoort alleen bij een hybride warmtepomp. Zet het type op hybride of maak dit veld leeg.",
+      "heatpump_daily_not_energy": "Niet elke gekozen sensor is een energiesensor (Wh, kWh of MWh). Kies de dagtotalen van myPyllant, geen vermogens- of temperatuursensor."
     }
   },
   "services": {

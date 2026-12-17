@@ -98,6 +98,7 @@ from .const import (
     CONF_HEATPUMP_RETURN_TEMP,
     CONF_HEATPUMP_ROOM_SETPOINT,
     CONF_HEATPUMP_ROOM_TEMP,
+    HEATPUMP_DAILY_FIELDS,
     CONF_SOLAR_CAPACITY,
     CONF_SOLAR_ENABLED,
     CONF_SOLAR_EXTERNAL_ID,
@@ -137,6 +138,8 @@ from .heatpump import (
     RATED_POWER_MAX_KW,
     RATED_POWER_MIN_KW,
     detect_eebus,
+    detect_mypyllant,
+    is_energy_unit,
 )
 from .p1_sensors import detect_dsmr_sensors, pick_register
 
@@ -868,6 +871,62 @@ def _heatpump_unit_errors(hass, data: dict) -> dict[str, str]:
     return errors
 
 
+# ---------- Warmtepomp: dagcijfers van de fabrikant (myVAILLANT) ----------
+
+HEATPUMP_DAILY_KEYS = tuple(key for _field, key in HEATPUMP_DAILY_FIELDS)
+
+
+def _mypyllant_suggestions(hass) -> dict[str, list[str]]:
+    """Voorstel uit myPyllant: {config-sleutel: [entity_id, …]}, anders leeg.
+
+    Alleen het register lezen, net als `_eebus_suggestions`.
+    """
+    ent_reg = er.async_get(hass)
+    entities = [
+        {
+            "entity_id": reg.entity_id,
+            "platform": reg.platform,
+            "original_name": reg.original_name,
+            "disabled": reg.disabled_by is not None,
+        }
+        for reg in ent_reg.entities.values()
+        if reg.platform == "mypyllant"
+    ]
+    found = detect_mypyllant(entities)
+    return {key: found[field] for field, key in HEATPUMP_DAILY_FIELDS if field in found}
+
+
+def _heatpump_daily_schema(defaults: dict | None = None) -> dict:
+    """Zes optionele multi-selects (sensor-domein), één per payload-veld."""
+    defaults = defaults or {}
+    schema: dict = {}
+    for key in HEATPUMP_DAILY_KEYS:
+        value = defaults.get(key) or []
+        schema[vol.Optional(
+            key, description={"suggested_value": value} if value else {}
+        )] = EntitySelector(EntitySelectorConfig(domain="sensor", multiple=True))
+    return schema
+
+
+def _heatpump_daily_unit_errors(hass, selected: dict[str, list[str]]) -> dict[str, str]:
+    """Elke gekozen sensor moet een energie-eenheid hebben (Wh/kWh/MWh).
+
+    Een sensor die nu `unavailable` is of nog niet geladen kunnen we niet
+    controleren; die laten we door (de push slaat een waarde zonder
+    energie-eenheid sowieso over).
+    """
+    errors: dict[str, str] = {}
+    for key, entity_ids in selected.items():
+        for entity_id in entity_ids or []:
+            state = hass.states.get(entity_id)
+            if state is None or state.state in ("unavailable", "unknown"):
+                continue
+            if not is_energy_unit(state.attributes.get("unit_of_measurement")):
+                errors[key] = "heatpump_daily_not_energy"
+                break
+    return errors
+
+
 # Velden die de OptionsFlow leeg moet kunnen máken. Per stap gegroepeerd,
 # want alleen een stap die daadwerkelijk getoond is mag z'n velden wissen.
 CLEARABLE_BATTERY_FIELDS = (
@@ -1528,6 +1587,8 @@ class SlimHuysOptionsFlow(config_entries.OptionsFlow):
                     **self._p1_data,
                     **_cleared(heatpump_data, CLEARABLE_HEATPUMP_FIELDS),
                 }
+                if heatpump_data.get(CONF_HEATPUMP_ENABLED):
+                    return await self.async_step_heatpump_daily()
                 return await self.async_step_appliances()
 
         entry = self.config_entry
@@ -1550,6 +1611,44 @@ class SlimHuysOptionsFlow(config_entries.OptionsFlow):
         return self.async_show_form(
             step_id="heatpump",
             data_schema=vol.Schema(_heatpump_schema(defaults)),
+            errors=errors,
+        )
+
+    async def async_step_heatpump_daily(self, user_input: dict[str, Any] | None = None):
+        """Dagcijfers van myVAILLANT (myPyllant) → SlimHuys (optioneel).
+
+        Alleen getoond als de warmtepomp-push aan staat: de dagcijfers horen
+        bij dezelfde warmtepomp (zelfde `external_id`). Zolang de gebruiker
+        hier nog nooit iets opsloeg vullen we voor uit myPyllant; een eerder
+        opgeslagen keuze (ook een lege) wint altijd. Altijd lijsten opslaan,
+        ook leeg, zodat `entry.data` niet terug kan komen (zie `_cleared`).
+        """
+        errors: dict[str, str] = {}
+        if user_input is not None:
+            selected = {key: list(user_input.get(key) or []) for key in HEATPUMP_DAILY_KEYS}
+            errors = _heatpump_daily_unit_errors(self.hass, selected)
+            if not errors:
+                self._p1_data = {
+                    **self._p1_data,
+                    **{key: _appliance_refs(self.hass, ids) for key, ids in selected.items()},
+                }
+                return await self.async_step_appliances()
+            defaults: dict[str, Any] = selected
+        else:
+            entry = self.config_entry
+            stored = {
+                key: entry.options.get(key, entry.data.get(key)) for key in HEATPUMP_DAILY_KEYS
+            }
+            if all(value is None for value in stored.values()):
+                defaults = _mypyllant_suggestions(self.hass)
+            else:
+                defaults = {
+                    key: _appliance_entity_ids(self.hass, value)
+                    for key, value in stored.items()
+                }
+        return self.async_show_form(
+            step_id="heatpump_daily",
+            data_schema=vol.Schema(_heatpump_daily_schema(defaults)),
             errors=errors,
         )
 

@@ -254,6 +254,42 @@ CONF_APPLIANCES = "appliance_power_sensors"
 # 5 s en elke 60 s een hartslag-sample: zie `appliances.py`.
 APPLIANCE_FLUSH_INTERVAL = 15
 
+# ----- Warmtepomp (HA → SlimHuys, `POST /v1/me/heatpump/readings`) -----
+# Volledig elektrisch én hybride. Alleen meten; sturen is bewust buiten
+# scope (contract: slimhuys-app docs/WARMTEPOMP.md). Payloadlogica in
+# `heatpump.py`, de koppeling met HA in `__init__._maybe_start_heatpump_push`.
+CONF_HEATPUMP_ENABLED = "heatpump_enabled"
+# Elektrisch opgenomen vermogen (W of kW): het enige verplichte veld.
+CONF_HEATPUMP_POWER = "heatpump_power_sensor"
+# Thermisch afgegeven vermogen. Zonder warmte (vermogen of teller) geen COP;
+# dat is normaal, de Vaillant VR940 geeft geen warmte via EEBUS.
+CONF_HEATPUMP_HEAT_POWER = "heatpump_heat_power_sensor"
+CONF_HEATPUMP_ELECTRIC_TOTAL = "heatpump_electric_total_sensor"
+CONF_HEATPUMP_HEAT_TOTAL = "heatpump_heat_total_sensor"
+# Stand: sensor/select (vrije tekst), climate (hvac_action) of water_heater.
+CONF_HEATPUMP_MODE = "heatpump_mode_entity"
+CONF_HEATPUMP_OUTDOOR_TEMP = "heatpump_outdoor_temp_sensor"
+CONF_HEATPUMP_FLOW_TEMP = "heatpump_flow_temp_sensor"
+CONF_HEATPUMP_RETURN_TEMP = "heatpump_return_temp_sensor"
+CONF_HEATPUMP_DHW_TEMP = "heatpump_dhw_temp_sensor"
+CONF_HEATPUMP_ROOM_TEMP = "heatpump_room_temp_sensor"
+CONF_HEATPUMP_ROOM_SETPOINT = "heatpump_room_setpoint_entity"
+# Alleen bij een hybride: brandt de cv-ketel (binary_sensor).
+CONF_HEATPUMP_BOILER = "heatpump_boiler_entity"
+# Metadata die met elke push meegaat; de API auto-provisiont hierop.
+CONF_HEATPUMP_KIND = "heatpump_kind"
+CONF_HEATPUMP_NAME = "heatpump_name"
+CONF_HEATPUMP_BRAND = "heatpump_brand"
+CONF_HEATPUMP_MODEL = "heatpump_model"
+CONF_HEATPUMP_RATED_POWER = "heatpump_rated_power_kw"
+# Serienummer; leeg = stabiel id per config entry (`heatpump.default_external_id`).
+CONF_HEATPUMP_EXTERNAL_ID = "heatpump_external_id"
+
+# Elke 30 s een sample én een batch. Het contract vraagt 30–60 s; een
+# warmtepomp verandert trager dan een batterij en de VR940 publiceert z'n
+# vermogen zelf maar ongeveer eens per minuut.
+HEATPUMP_INTERVAL = 30
+
 # Eenheden waaraan een energie-sensor te herkennen is. Een vermogens-veld met
 # zo'n eenheid is een verkeerd gekozen sensor, geen vermogen.
 ENERGY_UNITS = ("wh", "kwh", "mwh", "watt-hour", "watthour", "kilowatt-hour", "megawatt-hour")

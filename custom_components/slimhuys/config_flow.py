@@ -7,6 +7,7 @@ from typing import Any
 import voluptuous as vol
 from homeassistant import config_entries
 from homeassistant.core import callback
+from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from homeassistant.helpers.selector import (
@@ -78,6 +79,25 @@ from .const import (
     CONF_CHARGER_SESSION,
     CONF_CHARGER_STATUS,
     CONF_CHARGER_TOTAL,
+    CONF_HEATPUMP_BOILER,
+    CONF_HEATPUMP_BRAND,
+    CONF_HEATPUMP_DHW_TEMP,
+    CONF_HEATPUMP_ELECTRIC_TOTAL,
+    CONF_HEATPUMP_ENABLED,
+    CONF_HEATPUMP_EXTERNAL_ID,
+    CONF_HEATPUMP_FLOW_TEMP,
+    CONF_HEATPUMP_HEAT_POWER,
+    CONF_HEATPUMP_HEAT_TOTAL,
+    CONF_HEATPUMP_KIND,
+    CONF_HEATPUMP_MODE,
+    CONF_HEATPUMP_MODEL,
+    CONF_HEATPUMP_NAME,
+    CONF_HEATPUMP_OUTDOOR_TEMP,
+    CONF_HEATPUMP_POWER,
+    CONF_HEATPUMP_RATED_POWER,
+    CONF_HEATPUMP_RETURN_TEMP,
+    CONF_HEATPUMP_ROOM_SETPOINT,
+    CONF_HEATPUMP_ROOM_TEMP,
     CONF_SOLAR_CAPACITY,
     CONF_SOLAR_ENABLED,
     CONF_SOLAR_EXTERNAL_ID,
@@ -110,6 +130,14 @@ from .const import (
     P1_MODE_PUSH,
 )
 
+from .heatpump import (
+    KIND_FULL,
+    KIND_HYBRID,
+    KINDS as HEATPUMP_KINDS,
+    RATED_POWER_MAX_KW,
+    RATED_POWER_MIN_KW,
+    detect_eebus,
+)
 from .p1_sensors import detect_dsmr_sensors, pick_register
 
 _LOGGER = logging.getLogger(__name__)
@@ -697,6 +725,149 @@ def _charger_unit_errors(hass, data: dict) -> dict[str, str]:
     return errors
 
 
+# ---------- Warmtepomp ----------
+
+# (veld, toegestane domeinen). Temperaturen mogen ook uit een climate- of
+# water_heater-entity komen (attribuut `current_temperature`); het setpoint
+# uit een climate (`temperature`) of number. De EEBUS-add-on heeft het
+# kamer-setpoint alleen op z'n thermostaat-entity.
+HEATPUMP_ENTITY_FIELDS = (
+    (CONF_HEATPUMP_POWER, ["sensor"]),
+    (CONF_HEATPUMP_HEAT_POWER, ["sensor"]),
+    (CONF_HEATPUMP_ELECTRIC_TOTAL, ["sensor"]),
+    (CONF_HEATPUMP_HEAT_TOTAL, ["sensor"]),
+    (CONF_HEATPUMP_MODE, ["sensor", "select", "climate", "water_heater"]),
+    (CONF_HEATPUMP_OUTDOOR_TEMP, ["sensor"]),
+    (CONF_HEATPUMP_FLOW_TEMP, ["sensor"]),
+    (CONF_HEATPUMP_RETURN_TEMP, ["sensor"]),
+    (CONF_HEATPUMP_DHW_TEMP, ["sensor", "water_heater"]),
+    (CONF_HEATPUMP_ROOM_TEMP, ["sensor", "climate"]),
+    (CONF_HEATPUMP_ROOM_SETPOINT, ["sensor", "number", "input_number", "climate"]),
+    (CONF_HEATPUMP_BOILER, ["binary_sensor"]),
+)
+
+HEATPUMP_TEXT_FIELDS = (
+    CONF_HEATPUMP_NAME,
+    CONF_HEATPUMP_BRAND,
+    CONF_HEATPUMP_MODEL,
+    CONF_HEATPUMP_EXTERNAL_ID,
+)
+
+# Rol uit `heatpump.detect_eebus` → config-sleutel.
+_EEBUS_ROLE_TO_CONF = {
+    "power": CONF_HEATPUMP_POWER,
+    "outdoor_temp": CONF_HEATPUMP_OUTDOOR_TEMP,
+    "dhw_temp": CONF_HEATPUMP_DHW_TEMP,
+    "room_temp": CONF_HEATPUMP_ROOM_TEMP,
+    "room_setpoint": CONF_HEATPUMP_ROOM_SETPOINT,
+    "brand": CONF_HEATPUMP_BRAND,
+    "model": CONF_HEATPUMP_MODEL,
+}
+
+
+def _eebus_suggestions(hass) -> dict[str, Any]:
+    """Voorstel uit de eigen EEBUS-add-on (Vaillant VR940), anders leeg.
+
+    Alleen het register lezen: goedkoop, en niets wordt opgeslagen zolang de
+    gebruiker het formulier niet bevestigt.
+    """
+    ent_reg = er.async_get(hass)
+    dev_reg = dr.async_get(hass)
+    entities = []
+    for reg in ent_reg.entities.values():
+        if reg.platform != "mqtt":
+            continue
+        device = dev_reg.async_get(reg.device_id) if reg.device_id else None
+        entities.append({
+            "entity_id": reg.entity_id,
+            "platform": reg.platform,
+            "unique_id": reg.unique_id,
+            "disabled": reg.disabled_by is not None,
+            "manufacturer": device.manufacturer if device else None,
+            "model": device.model if device else None,
+        })
+    found = detect_eebus(entities)
+    return {_EEBUS_ROLE_TO_CONF[k]: v for k, v in found.items() if k in _EEBUS_ROLE_TO_CONF}
+
+
+def _heatpump_schema(defaults: dict | None = None) -> dict:
+    """Schema-dict voor de warmtepomp-stap. Zelfde opzet als _charger_schema.
+
+    Altijd getoond, standaard uit: aan een entity is niet te zien dat het een
+    warmtepomp is, behalve bij de eigen EEBUS-add-on (zie `_eebus_suggestions`).
+    """
+    defaults = defaults or {}
+    schema: dict = {
+        vol.Required(
+            CONF_HEATPUMP_ENABLED,
+            default=bool(defaults.get(CONF_HEATPUMP_ENABLED, False)),
+        ): bool,
+        vol.Required(
+            CONF_HEATPUMP_KIND,
+            default=defaults.get(CONF_HEATPUMP_KIND) if defaults.get(CONF_HEATPUMP_KIND) in HEATPUMP_KINDS else KIND_FULL,
+        ): SelectSelector(SelectSelectorConfig(
+            options=list(HEATPUMP_KINDS),
+            mode=SelectSelectorMode.LIST,
+            translation_key="heatpump_kind",
+        )),
+    }
+    for key, domains in HEATPUMP_ENTITY_FIELDS:
+        value = defaults.get(key)
+        schema[vol.Optional(
+            key, description={"suggested_value": value} if value else {}
+        )] = EntitySelector(EntitySelectorConfig(domain=domains))
+    for key in HEATPUMP_TEXT_FIELDS:
+        value = defaults.get(key)
+        schema[vol.Optional(
+            key, description={"suggested_value": value} if value else {}
+        )] = str
+    rated = defaults.get(CONF_HEATPUMP_RATED_POWER)
+    schema[vol.Optional(
+        CONF_HEATPUMP_RATED_POWER,
+        description={"suggested_value": rated} if rated else {},
+    )] = vol.All(vol.Coerce(float), vol.Range(min=RATED_POWER_MIN_KW, max=RATED_POWER_MAX_KW))
+    return schema
+
+
+def _validate_heatpump(user_input: dict) -> tuple[dict, dict]:
+    """→ (opgeschoonde config, errors). Zelfde opzet als _validate_charger."""
+    cleaned = {
+        k: (v.strip() if isinstance(v, str) else v)
+        for k, v in user_input.items()
+        if v is not None and not (isinstance(v, str) and not v.strip())
+    }
+    if cleaned.get(CONF_HEATPUMP_KIND) not in HEATPUMP_KINDS:
+        cleaned[CONF_HEATPUMP_KIND] = KIND_FULL
+    if not user_input.get(CONF_HEATPUMP_ENABLED):
+        cleaned[CONF_HEATPUMP_ENABLED] = False
+        return cleaned, {}
+    if not user_input.get(CONF_HEATPUMP_POWER):
+        return {}, {CONF_HEATPUMP_POWER: "heatpump_power_required"}
+    if cleaned.get(CONF_HEATPUMP_BOILER) and cleaned[CONF_HEATPUMP_KIND] != KIND_HYBRID:
+        return {}, {CONF_HEATPUMP_BOILER: "heatpump_boiler_needs_hybrid"}
+    cleaned[CONF_HEATPUMP_ENABLED] = True
+    return cleaned, {}
+
+
+def _heatpump_unit_errors(hass, data: dict) -> dict[str, str]:
+    """Een energie-sensor in een vermogens-veld, of andersom."""
+    if not data.get(CONF_HEATPUMP_ENABLED):
+        return {}
+
+    def _unit(key) -> str | None:
+        state = hass.states.get(data[key]) if data.get(key) else None
+        return (state.attributes.get("unit_of_measurement") or "").lower() if state else None
+
+    errors: dict[str, str] = {}
+    for key in (CONF_HEATPUMP_POWER, CONF_HEATPUMP_HEAT_POWER):
+        if _unit(key) in ENERGY_UNITS:
+            errors[key] = "heatpump_power_is_energy"
+    for key in (CONF_HEATPUMP_ELECTRIC_TOTAL, CONF_HEATPUMP_HEAT_TOTAL):
+        if _unit(key) in ("w", "kw", "mw", "watt", "kilowatt", "megawatt"):
+            errors[key] = "heatpump_energy_is_power"
+    return errors
+
+
 # Velden die de OptionsFlow leeg moet kunnen máken. Per stap gegroepeerd,
 # want alleen een stap die daadwerkelijk getoond is mag z'n velden wissen.
 CLEARABLE_BATTERY_FIELDS = (
@@ -707,6 +878,10 @@ CLEARABLE_SOLAR_FIELDS = (
 )
 CLEARABLE_CHARGER_FIELDS = (
     *(key for key, _ in CHARGER_ENTITY_FIELDS), *CHARGER_TEXT_FIELDS,
+)
+CLEARABLE_HEATPUMP_FIELDS = (
+    *(key for key, _ in HEATPUMP_ENTITY_FIELDS), *HEATPUMP_TEXT_FIELDS,
+    CONF_HEATPUMP_RATED_POWER,
 )
 
 
@@ -1318,7 +1493,7 @@ class SlimHuysOptionsFlow(config_entries.OptionsFlow):
                     **self._p1_data,
                     **_cleared(charger_data, CLEARABLE_CHARGER_FIELDS),
                 }
-                return await self.async_step_appliances()
+                return await self.async_step_heatpump()
 
         entry = self.config_entry
 
@@ -1334,6 +1509,47 @@ class SlimHuysOptionsFlow(config_entries.OptionsFlow):
         return self.async_show_form(
             step_id="charger",
             data_schema=vol.Schema(_charger_schema(defaults)),
+            errors=errors,
+        )
+
+    async def async_step_heatpump(self, user_input: dict[str, Any] | None = None):
+        """Warmtepomp (volledig of hybride) → SlimHuys (optioneel).
+
+        Nog nooit ingesteld? Dan vullen we voor uit de eigen EEBUS-add-on, als
+        die er is. Wie al iets ingesteld heeft krijgt z'n eigen keuzes terug,
+        nooit een voorstel eroverheen.
+        """
+        errors: dict[str, str] = {}
+        if user_input is not None:
+            heatpump_data, errors = _validate_heatpump(user_input)
+            errors = errors or _heatpump_unit_errors(self.hass, heatpump_data)
+            if not errors:
+                self._p1_data = {
+                    **self._p1_data,
+                    **_cleared(heatpump_data, CLEARABLE_HEATPUMP_FIELDS),
+                }
+                return await self.async_step_appliances()
+
+        entry = self.config_entry
+
+        def get(key, default=None):
+            return entry.options.get(key, entry.data.get(key, default))
+
+        if user_input is not None:
+            defaults = user_input
+        else:
+            defaults = {
+                k: v for k in (
+                    CONF_HEATPUMP_ENABLED, CONF_HEATPUMP_KIND, CONF_HEATPUMP_RATED_POWER,
+                    *(key for key, _ in HEATPUMP_ENTITY_FIELDS), *HEATPUMP_TEXT_FIELDS,
+                ) if (v := get(k)) is not None
+            }
+            if not get(CONF_HEATPUMP_POWER):
+                suggestions = _eebus_suggestions(self.hass)
+                defaults = {**suggestions, **defaults}
+        return self.async_show_form(
+            step_id="heatpump",
+            data_schema=vol.Schema(_heatpump_schema(defaults)),
             errors=errors,
         )
 

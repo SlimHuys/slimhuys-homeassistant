@@ -223,6 +223,31 @@
           "solar_capacity_kwp": "Installed capacity (kWp)"
         }
       },
+      "heatpump": {
+        "title": "Heat pump (optional)",
+        "description": "Push your heat pump to SlimHuys: fully electric or hybrid. Leave the toggle off to skip.\n\nOnly the electrical power is required (W or kW). Everything else is optional; values that are unavailable are left out, never sent as 0. With heat output (power or a kWh counter) SlimHuys can show the COP.\n\nUsing the SlimHuys EEBUS add-on (Vaillant)? Then power and temperatures are filled in already; check them and turn the toggle on.\n\nSlimHuys only reads the heat pump; it does not control it.",
+        "data": {
+          "heatpump_enabled": "Push heat pump to SlimHuys",
+          "heatpump_kind": "Type",
+          "heatpump_power_sensor": "Electrical power right now (W or kW, required)",
+          "heatpump_heat_power_sensor": "Heat output right now (W or kW)",
+          "heatpump_electric_total_sensor": "Electricity used, total (kWh counter)",
+          "heatpump_heat_total_sensor": "Heat delivered, total (kWh counter)",
+          "heatpump_mode_entity": "Operating mode (sensor, select, thermostat or water heater)",
+          "heatpump_outdoor_temp_sensor": "Outdoor temperature",
+          "heatpump_flow_temp_sensor": "Flow temperature",
+          "heatpump_return_temp_sensor": "Return temperature",
+          "heatpump_dhw_temp_sensor": "Hot water temperature",
+          "heatpump_room_temp_sensor": "Room temperature",
+          "heatpump_room_setpoint_entity": "Room setpoint (sensor, number or thermostat)",
+          "heatpump_boiler_entity": "Gas boiler firing (hybrid only, binary sensor)",
+          "heatpump_name": "Name",
+          "heatpump_brand": "Brand (e.g. Vaillant)",
+          "heatpump_model": "Model (e.g. aroTHERM plus)",
+          "heatpump_external_id": "Serial number (when you have more than one heat pump)",
+          "heatpump_rated_power_kw": "Rated heat output (kW)"
+        }
+      },
       "appliances": {
         "title": "Appliances (optional)",
         "description": "Push individual appliances with energy metering to SlimHuys, for example IKEA Matter plugs, Shelly plugs or any smart plug Home Assistant reads. SlimHuys shows them per appliance; you link each one to a group in your fuse box on slimhuys.nl under Group meters.\n\nPick the power sensor (W or kW) of each appliance. The energy counter on the same device is found automatically; without one only the power is sent. Only what you pick here is sent. Leave the list empty to switch this off.",
@@ -240,7 +265,11 @@
       "solar_source_required": "Pick a production sensor (power or kWh counter), or turn the solar push off.",
       "solar_power_is_energy": "The selected sensor is an energy counter (Wh/kWh), not power. Pick a sensor in W or kW; put the counter in the kWh field below.",
       "solar_total_is_power": "The selected sensor is power (W/kW), not a kWh counter. Pick a sensor in kWh or Wh.",
-      "appliance_power_is_energy": "One of the selected sensors is an energy counter (Wh/kWh), not power. Pick the sensor in W or kW; the counter is found automatically."
+      "appliance_power_is_energy": "One of the selected sensors is an energy counter (Wh/kWh), not power. Pick the sensor in W or kW; the counter is found automatically.",
+      "heatpump_power_required": "Pick the sensor with the electrical power of the heat pump, or turn the heat pump push off.",
+      "heatpump_power_is_energy": "This is an energy counter (Wh/kWh), not power. Pick a sensor in W or kW.",
+      "heatpump_energy_is_power": "This is a power sensor (W/kW), not a kWh counter. Pick a sensor in Wh or kWh.",
+      "heatpump_boiler_needs_hybrid": "A gas boiler only applies to a hybrid heat pump. Set the type to hybrid or clear this field."
     }
   },
   "services": {
@@ -278,6 +307,22 @@
     "solar_source_conflict": {
       "title": "Solar production already comes in through your inverter",
       "description": "SlimHuys already collects this home's solar production through a cloud link with your inverter. Two sources for the same panels would count double, so the push from Home Assistant is refused. It is retried every 15 minutes.\n\nPick one source: disconnect the inverter at slimhuys.nl to send production from Home Assistant instead, or turn the solar push off in the SlimHuys options. The push resumes on its own once the inverter link is gone."
+    },
+    "ambiguous_heat_pump": {
+      "title": "SlimHuys cannot tell your heat pumps apart",
+      "description": "SlimHuys knows more than one heat pump for this home and cannot tell which one these readings belong to. The heat pump push is paused and retried every 15 minutes.\n\nFill in the serial number in the SlimHuys options (Heat pump step), or remove the heat pump you no longer use at slimhuys.nl. The push resumes on its own once either is done; no reload needed."
+    },
+    "heat_pump_auth": {
+      "title": "SlimHuys refuses the heat pump readings",
+      "description": "SlimHuys answered 401/403 to the heat pump push: the API key is no longer valid, or its owner may not write data for this home. The push is paused and retried every 15 minutes.\n\nCreate a new API key at slimhuys.nl (Account → API keys) and re-add the integration, or ask the owner of the home for write access. The push resumes on its own once SlimHuys accepts it again."
+    }
+  },
+  "selector": {
+    "heatpump_kind": {
+      "options": {
+        "volledig": "Fully electric",
+        "hybride": "Hybrid (with gas boiler)"
+      }
     }
   }
 }

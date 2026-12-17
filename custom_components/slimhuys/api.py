@@ -202,6 +202,25 @@ class SlimHuysClient:
             "POST", "/v1/me/appliances/readings", json=body, with_auth=True
         )
 
+    async def push_heatpump_readings(
+        self,
+        readings: list[dict[str, Any]],
+        heat_pump: dict[str, Any] | None = None,
+    ) -> dict[str, Any]:
+        """POST /v1/me/heatpump/readings.
+
+        `heat_pump` is de metadata-envelope (`external_id`, `name`, `brand`,
+        `model`, `kind`, `rated_power_kw`). Met meerdere warmtepompen in het
+        huis en zonder `external_id` antwoordt de API met 422
+        `errors/ambiguous-heat-pump`. Antwoord 202: `{accepted, heat_pump_id}`.
+        """
+        payload: dict[str, Any] = {"readings": readings}
+        if heat_pump:
+            payload["heat_pump"] = heat_pump
+        return await self._request(
+            "POST", "/v1/me/heatpump/readings", json=payload, with_auth=True
+        )
+
     async def current_usage(self) -> dict[str, Any]:
         """Snapshot — `live` (laatste reading), `today`, `meter`, `solar`.
 

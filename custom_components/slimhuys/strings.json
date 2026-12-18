@@ -328,6 +328,14 @@
     "heat_pump_auth": {
       "title": "SlimHuys refuses the heat pump readings",
       "description": "SlimHuys answered 401/403 to the heat pump push: the API key is no longer valid, or its owner may not write data for this home. The push is paused and retried every 15 minutes.\n\nCreate a new API key at slimhuys.nl (Account → API keys) and re-add the integration, or ask the owner of the home for write access. The push resumes on its own once SlimHuys accepts it again."
+    },
+    "p1_push_refused": {
+      "title": "SlimHuys refuses your P1 readings",
+      "description": "SlimHuys answered HTTP {status} to the P1 push from Home Assistant, so your meter readings do not reach SlimHuys.\n\nReason given by SlimHuys: {reason}\n\nCommon causes: the API key was revoked or replaced, the key is not linked to a home, or your role in that home is viewer. Create a new API key at slimhuys.nl (Account → API keys) while the right home is selected and re-add the integration, or ask the owner of the home for write access. The push keeps retrying and this message disappears on its own once SlimHuys accepts the readings again."
+    },
+    "p1_sensors_unavailable": {
+      "title": "P1 push paused: meter sensors have no value",
+      "description": "Nothing is sent to SlimHuys because these required sensors have had no usable value for at least 10 minutes: {entities}\n\nCheck under Developer tools → States whether they show a number. Is the meter offline, or was an entity renamed? Then pick the right sensors again via Settings → Devices & services → SlimHuys → Configure (P1 step). This message disappears on its own once the sensors have a value again."
     }
   },
   "selector": {

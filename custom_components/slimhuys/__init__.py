@@ -35,6 +35,7 @@ from .appliances import (
     power_w,
 )
 from . import heatpump as hp
+from . import p1_push
 from .const import (
     APPLIANCE_FLUSH_INTERVAL,
     CONF_APPLIANCES,
@@ -266,6 +267,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         "mode": mode,
         "p1_unsub": None,
         "p1_pending_unsub": None,
+        "p1_timer_unsub": None,
         "battery_unsub": None,
         "battery_pending_unsub": None,
         "battery_timer_unsub": None,
@@ -373,6 +375,8 @@ async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         state["p1_unsub"]()
     if state.get("p1_pending_unsub"):
         state["p1_pending_unsub"]()
+    if state.get("p1_timer_unsub"):
+        state["p1_timer_unsub"]()
     if state.get("battery_unsub"):
         state["battery_unsub"]()
     if state.get("battery_pending_unsub"):
@@ -404,6 +408,7 @@ async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     for key in (
         "ambiguous_battery", "solar_source_conflict",
         "ambiguous_heat_pump", "heat_pump_auth",
+        p1_push.ISSUE_REFUSED, p1_push.ISSUE_SENSORS_UNAVAILABLE,
     ):
         ir.async_delete_issue(hass, DOMAIN, f"{key}_{entry.entry_id}")
 
@@ -506,10 +511,29 @@ def _maybe_start_p1_push(hass: HomeAssistant, entry: ConfigEntry) -> None:
     # Mutable closure-state. last_attempt telt vanaf de póging, niet vanaf de
     # geslaagde push: anders consumeert een mislukte call geen window en blijft
     # elke state-change direct opnieuw vuren.
-    push_state = {"last_attempt": 0.0, "failures": 0, "in_flight": False}
+    push_state: dict[str, Any] = {
+        "last_attempt": 0.0,
+        "failures": 0,
+        "in_flight": False,
+        # "auth" | "rejected" | None — welke weigering de melding nu toont.
+        "refused": None,
+        "refused_reason": None,
+    }
+    refused_issue = f"{p1_push.ISSUE_REFUSED}_{entry.entry_id}"
+    unavailable_issue = f"{p1_push.ISSUE_SENSORS_UNAVAILABLE}_{entry.entry_id}"
+    unavailable = p1_push.UnavailableTracker()
+    # Verplichte registers (tarief 2 alleen als gekozen): is er één van
+    # onleesbaar, dan gaat er niets de deur uit.
+    required = [e for e in (consumption, consumption_t2, delivery, delivery_t2, power) if e]
 
     def _current_interval() -> float:
-        """Configured interval, verdubbeld per opeenvolgende fout."""
+        """Configured interval, verdubbeld per opeenvolgende fout.
+
+        Een sleutel die SlimHuys weigert wordt niet vanzelf beter: dan het
+        trage blocked-interval, net als bij batterij en warmtepomp.
+        """
+        if push_state["refused"] == "auth":
+            return PUSH_BLOCKED_RETRY_INTERVAL
         if not push_state["failures"]:
             return float(interval)
         return min(interval * 2 ** push_state["failures"], PUSH_BACKOFF_MAX_INTERVAL)
@@ -563,12 +587,73 @@ def _maybe_start_p1_push(hass: HomeAssistant, entry: ConfigEntry) -> None:
             value *= 1000
         return int(round(value))
 
+    @callback
+    def _check_sensors(_now=None) -> bool:
+        """Melding bij verplichte sensoren die blijvend onleesbaar zijn.
+
+        Geeft True als alles leesbaar is. Draait bij elke push-poging én op
+        een eigen timer: een sensor die `unavailable` blijft vuurt zelf geen
+        state-changes meer, dus zonder timer zou de melding nooit komen.
+        """
+        states = {}
+        for eid in required:
+            s = hass.states.get(eid)
+            states[eid] = s.state if s else None
+        bad = p1_push.unreadable_sensors(states)
+        if unavailable.update(bad, monotonic()):
+            ir.async_create_issue(
+                hass,
+                DOMAIN,
+                unavailable_issue,
+                is_fixable=False,
+                severity=ir.IssueSeverity.WARNING,
+                translation_key=p1_push.ISSUE_SENSORS_UNAVAILABLE,
+                translation_placeholders={"entities": ", ".join(bad)},
+            )
+        elif not bad:
+            ir.async_delete_issue(hass, DOMAIN, unavailable_issue)
+        return not bad
+
+    def _clear_refused() -> None:
+        if push_state["refused"]:
+            ir.async_delete_issue(hass, DOMAIN, refused_issue)
+            _LOGGER.info("SlimHuys accepteert de P1-push weer; de melding is ingetrokken.")
+            push_state["refused"] = None
+            push_state["refused_reason"] = None
+
+    def _refuse(kind: str, err: SlimHuysApiError) -> None:
+        reason = p1_push.server_reason(str(err))
+        if (kind, reason) != (push_state["refused"], push_state["refused_reason"]):
+            _LOGGER.error(
+                "SlimHuys weigert de P1-push (HTTP %s): %s. Zie Instellingen → "
+                "Reparaties.",
+                err.status, reason,
+            )
+            ir.async_create_issue(
+                hass,
+                DOMAIN,
+                refused_issue,
+                is_fixable=False,
+                severity=ir.IssueSeverity.ERROR,
+                translation_key=p1_push.ISSUE_REFUSED,
+                translation_placeholders={
+                    "status": str(err.status),
+                    "reason": reason,
+                },
+                learn_more_url="https://slimhuys.nl/app/account?tab=api",
+            )
+        else:
+            _LOGGER.debug("P1-push nog steeds geweigerd: %s", err)
+        push_state["refused"] = kind
+        push_state["refused_reason"] = reason
+
     async def _do_push(_now=None) -> None:
         state["p1_pending_unsub"] = None
         if push_state["in_flight"]:
             # Een DSMR-telegram werkt alle entities in dezelfde tick bij; zonder
             # deze guard start elk van die events een eigen POST.
             return
+        _check_sensors()
         # Meter zonder totaalstand: tarief 1 + tarief 2. Is er één van de
         # twee onleesbaar, dan geen push (zie `sum_registers`).
         c_total = sum_registers([
@@ -619,13 +704,22 @@ def _maybe_start_p1_push(hass: HomeAssistant, entry: ConfigEntry) -> None:
         push_state["last_attempt"] = monotonic()
         try:
             await client.push_readings([payload])
+            _clear_refused()
             if push_state["failures"]:
                 _LOGGER.debug("SlimHuys auto-push hersteld na %d fouten", push_state["failures"])
                 push_state["failures"] = 0
         except SlimHuysApiError as err:
+            # Tot v1.21.0 ging elke fout alleen naar het debuglog. Een storing
+            # (5xx, timeout) mag stil blijven, die gaat vanzelf over. Een
+            # weigering (sleutel ongeldig, niet aan een huis gekoppeld, alleen
+            # leesrecht, ongeldige meting) niet: die lost alleen de gebruiker
+            # op, dus hoort die in Reparaties te staan.
+            outcome = p1_push.classify_error(err.status, str(err))
+            if outcome != "transient":
+                _refuse(outcome, err)
             push_state["failures"] = min(push_state["failures"] + 1, PUSH_BACKOFF_MAX_FAILURES)
             _LOGGER.debug(
-                "SlimHuys auto-push faalde (silent, poging %d, volgende over %.0fs): %s",
+                "SlimHuys auto-push faalde (poging %d, volgende over %.0fs): %s",
                 push_state["failures"], _current_interval(), err,
             )
         except Exception as err:  # noqa: BLE001
@@ -664,6 +758,11 @@ def _maybe_start_p1_push(hass: HomeAssistant, entry: ConfigEntry) -> None:
 
     state["p1_unsub"] = async_track_state_change_event(
         hass, sensors_to_watch, _on_state_change
+    )
+    # Vangnet voor de sensormelding: een sensor die `unavailable` blijft
+    # stuurt geen events, en zonder events komt `_do_push` niet langs.
+    state["p1_timer_unsub"] = async_track_time_interval(
+        hass, _check_sensors, timedelta(minutes=1)
     )
 
 

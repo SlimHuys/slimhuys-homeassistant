@@ -575,6 +575,26 @@ ESPHome-DSMR (SlimmeLezer e.d.).
 Wil je toch zelf via een automation pushen? De service `slimhuys.push_reading`
 blijft beschikbaar voor maatwerk.
 
+#### Komt er niets binnen? (v1.22.0)
+
+Sinds v1.22.0 zie je onder **Instellingen → Reparaties** waarom de P1-push
+niet aankomt, in plaats van alleen een regel in het debuglog:
+
+| Melding | Wanneer | Wat te doen |
+|---|---|---|
+| **SlimHuys weigert je P1-metingen** | SlimHuys antwoordt 401/403, of 422 `unpinned-key`: de sleutel is ingetrokken, hoort bij geen huis, is van een gekoppelde app of jouw rol in het huis is viewer. Ook bij een andere 4xx (bijv. een ongeldige meting). De melding toont de HTTP-status en de reden die SlimHuys meegeeft. | Maak op [slimhuys.nl/app/account?tab=api](https://slimhuys.nl/app/account?tab=api) een nieuwe sleutel aan terwijl het juiste huis geselecteerd is en voeg de integratie opnieuw toe, of vraag de eigenaar om schrijfrechten. |
+| **P1-push staat stil: meter-sensoren hebben geen waarde** | Een van de verplichte sensoren (verbruik, teruglevering, vermogen, en tarief 2 als gekozen) is al 10 minuten `unavailable`, `unknown`, geen getal of bestaat niet meer. | Kijk in **Ontwikkelaarshulpmiddelen → Toestanden** en kies zo nodig opnieuw de sensoren via **Configureren** (P1-stap). |
+
+Beide meldingen verdwijnen vanzelf zodra het weer werkt; herladen is niet
+nodig. Bij een geweigerde sleutel probeert de push het nog één keer per 15
+minuten. Een storing aan de kant van SlimHuys (5xx, time-out, 429) geeft
+bewust géén melding: die gaat vanzelf over, en de push vertraagt dan alleen
+tijdelijk (zie hierboven).
+
+Zie je geen melding en komt er toch niets binnen, controleer dan of de
+P1-modus op **push** staat (**Configureren** → P1-modus). Op `none` wordt er
+niets verstuurd, en alleen de API-sleutel opnieuw invoeren verandert dat niet.
+
 ### Pull-modus — SlimHuys-P1 als bron voor HA
 
 Heb je een P1-meter rechtstreeks aan SlimHuys gekoppeld (cellular, wifi)?
@@ -871,6 +891,10 @@ content: '[Open SlimHuys →](https://slimhuys.nl/app)'
 
 Settings → Devices & Services → SlimHuys → **Configure** → wissel van leverancier
 (Tibber, Frank, Zonneplan, ANWB, Eneco, NextEnergy, Coolblue, easyEnergy, Powerpeers).
+In hetzelfde eerste scherm kies je de P1-modus (`none` / `push` / `pull`); de
+volgende stappen (sensoren, batterij, zonnepanelen, …) volgen daarna. De
+API-sleutel staat hier niet: een nieuwe sleutel betekent de integratie opnieuw
+toevoegen.
 
 ## Meer over dynamische stroomprijzen
 

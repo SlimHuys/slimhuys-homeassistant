@@ -343,6 +343,14 @@
     "heat_pump_auth": {
       "title": "SlimHuys weigert de warmtepomp-metingen",
       "description": "SlimHuys antwoordde 401/403 op de warmtepomp-push: de API-sleutel is niet meer geldig, of de eigenaar ervan mag voor dit huis geen gegevens schrijven. De push ligt stil en wordt elke 15 minuten opnieuw geprobeerd.\n\nMaak op slimhuys.nl een nieuwe API-sleutel (Account → API-sleutels) en voeg de integratie opnieuw toe, of vraag de eigenaar van het huis om schrijfrechten. Zodra SlimHuys de push weer accepteert loopt hij vanzelf door."
+    },
+    "p1_push_refused": {
+      "title": "SlimHuys weigert je P1-metingen",
+      "description": "SlimHuys antwoordde HTTP {status} op de P1-push vanuit Home Assistant. Je meterstanden komen daardoor niet aan bij SlimHuys.\n\nReden volgens SlimHuys: {reason}\n\nVeelvoorkomende oorzaken: de API-sleutel is ingetrokken of vervangen, de sleutel hoort bij geen huis, of je rol in dat huis is viewer (alleen lezen). Maak op slimhuys.nl (Account → API-sleutels) een nieuwe sleutel aan terwijl het juiste huis geselecteerd is en voeg de integratie opnieuw toe, of vraag de eigenaar van het huis om schrijfrechten. De push blijft het proberen en deze melding verdwijnt vanzelf zodra SlimHuys de metingen weer accepteert."
+    },
+    "p1_sensors_unavailable": {
+      "title": "P1-push staat stil: meter-sensoren hebben geen waarde",
+      "description": "Er gaat niets naar SlimHuys, want deze verplichte sensoren hebben al minstens 10 minuten geen bruikbare waarde: {entities}\n\nKijk onder Ontwikkelaarshulpmiddelen → Toestanden of ze een getal tonen. Is de meter offline, of is een entiteit hernoemd? Kies dan opnieuw de juiste sensoren via Instellingen → Apparaten & diensten → SlimHuys → Configureren (P1-stap). Deze melding verdwijnt vanzelf zodra de sensoren weer een waarde hebben."
     }
   },
   "selector": {

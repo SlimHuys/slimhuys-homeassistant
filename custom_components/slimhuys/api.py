@@ -9,6 +9,7 @@ from typing import Any, AsyncIterator
 import aiohttp
 
 from .const import SSE_HEARTBEAT_TIMEOUT, VERSION
+from .security import MAX_SSE_FRAME_BYTES, SseFrameBuffer
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -284,12 +285,16 @@ class SlimHuysClient:
                 # heeft `event:` (default `message`) + `data:` (multi-line
                 # mogelijk, joined met `\n`). `:` start een comment/heartbeat.
                 event_name = "message"
-                data_lines: list[str] = []
+                frame = SseFrameBuffer()
 
                 # `resp.content` itereert chunks, niet regels — gebruik
                 # readline() in een loop om SSE per-regel te parsen.
                 while True:
-                    raw_line = await resp.content.readline()
+                    try:
+                        raw_line = await resp.content.readline()
+                    except ValueError as err:
+                        # aiohttp weigert één regel boven z'n buffergrens.
+                        raise SlimHuysApiError(f"sse regel te lang: {err}") from err
                     if not raw_line:
                         break  # stream gesloten
                     try:
@@ -299,8 +304,13 @@ class SlimHuysClient:
 
                     if line == "":
                         # Frame-einde — yield als er data is
-                        if data_lines:
-                            data_str = "\n".join(data_lines)
+                        if frame.overflowed:
+                            _LOGGER.warning(
+                                "SSE: frame groter dan %d bytes genegeerd",
+                                MAX_SSE_FRAME_BYTES,
+                            )
+                        data_str = frame.take()
+                        if data_str is not None:
                             try:
                                 payload = _json.loads(data_str)
                             except _json.JSONDecodeError:
@@ -312,7 +322,6 @@ class SlimHuysClient:
                             if payload is not None:
                                 yield event_name, payload
                         event_name = "message"
-                        data_lines = []
                         continue
 
                     if line.startswith(":"):
@@ -321,7 +330,7 @@ class SlimHuysClient:
                     if line.startswith("event:"):
                         event_name = line[6:].strip() or "message"
                     elif line.startswith("data:"):
-                        data_lines.append(line[5:].lstrip())
+                        frame.add(line[5:].lstrip())
                     # Andere SSE-velden (id:, retry:) negeren we expliciet
         except (asyncio.TimeoutError, TimeoutError) as err:
             raise SlimHuysApiError("sse timeout") from err

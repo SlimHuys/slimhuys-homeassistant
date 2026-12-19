@@ -914,6 +914,24 @@ volgende stappen (sensoren, batterij, zonnepanelen, …) volgen daarna. De
 API-sleutel staat hier niet: een nieuwe sleutel betekent de integratie opnieuw
 toevoegen.
 
+## Beveiliging (v1.25.0)
+
+- **Alleen https.** De basis-URL moet met `https://` beginnen en mag geen
+  gebruikersnaam of wachtwoord bevatten: je API-key gaat met elk verzoek mee.
+  Een `http://`-adres wordt bij het toevoegen geweigerd.
+- **Begrensde live-stream.** Eén SSE-bericht van de server mag hooguit 256 kB
+  zijn; een groter bericht wordt overgeslagen in plaats van het geheugen van
+  Home Assistant te vullen.
+- **`slimhuys.push_reading` is alleen voor beheerders.** De service schrijft
+  meterstanden in je huis met de API-key van de integratie; gewone
+  HA-gebruikers kunnen 'm niet aanroepen.
+- **Eigen sensoren nooit als bron** (v1.23/1.24): sensoren van deze integratie
+  zelf kun je niet als bron kiezen en worden bij het pushen genegeerd.
+- De CI-actions staan op een vaste commit-SHA.
+
+Een beveiligingsprobleem gevonden? Mail info@slimhuys.nl in plaats van een
+openbare issue.
+
 ## Meer over dynamische stroomprijzen
 
 Geen Home Assistant bij de hand? Dezelfde data staat live op SlimHuys.nl,

@@ -11,6 +11,7 @@ from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant, ServiceCall, callback
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import config_validation as cv
+from homeassistant.helpers.service import async_register_admin_service
 from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers import issue_registry as ir
@@ -362,8 +363,11 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
             except SlimHuysApiError as err:
                 raise HomeAssistantError(f"SlimHuys push failed: {err}") from err
 
-        hass.services.async_register(
-            DOMAIN, SERVICE_PUSH_READING, _push_reading, schema=PUSH_READING_SCHEMA
+        # Alleen beheerders: de service schrijft meterstanden in het huis
+        # (met de API-key van de integratie). Een gewone HA-gebruiker of een
+        # dashboard-account mag dat niet.
+        async_register_admin_service(
+            hass, DOMAIN, SERVICE_PUSH_READING, _push_reading, schema=PUSH_READING_SCHEMA
         )
 
     return True

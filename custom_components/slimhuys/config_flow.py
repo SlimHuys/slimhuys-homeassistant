@@ -143,6 +143,7 @@ from .heatpump import (
     is_energy_unit,
 )
 from .p1_sensors import detect_dsmr_sensors, pick_register
+from .security import is_secure_base_url
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -1066,6 +1067,15 @@ class SlimHuysConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
             self._base_url = user_input.get(CONF_BASE_URL, DEFAULT_BASE_URL).rstrip("/")
             self._api_key = user_input[CONF_API_KEY].strip()
 
+            # De API-key gaat als Bearer-header mee: nooit over http.
+            if not is_secure_base_url(self._base_url):
+                errors["base"] = "insecure_base_url"
+                return self.async_show_form(
+                    step_id="user",
+                    data_schema=self._user_schema(),
+                    errors=errors,
+                )
+
             session = async_get_clientsession(self.hass)
             client = SlimHuysClient(session, self._base_url, self._api_key)
             try:
@@ -1087,16 +1097,20 @@ class SlimHuysConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
 
         return self.async_show_form(
             step_id="user",
-            data_schema=vol.Schema(
-                {
-                    # API-key is een secret: masker 'm in de UI i.p.v. plain text.
-                    vol.Required(CONF_API_KEY): TextSelector(
-                        TextSelectorConfig(type=TextSelectorType.PASSWORD)
-                    ),
-                    vol.Optional(CONF_BASE_URL, default=DEFAULT_BASE_URL): str,
-                }
-            ),
+            data_schema=self._user_schema(),
             errors=errors,
+        )
+
+    @staticmethod
+    def _user_schema() -> vol.Schema:
+        return vol.Schema(
+            {
+                # API-key is een secret: masker 'm in de UI i.p.v. plain text.
+                vol.Required(CONF_API_KEY): TextSelector(
+                    TextSelectorConfig(type=TextSelectorType.PASSWORD)
+                ),
+                vol.Optional(CONF_BASE_URL, default=DEFAULT_BASE_URL): str,
+            }
         )
 
     async def async_step_supplier(self, user_input: dict[str, Any] | None = None):

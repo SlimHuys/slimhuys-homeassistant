@@ -160,9 +160,29 @@ def _own_entity_ids(hass) -> set[str]:
 
 
 def _p1_candidate_states(hass) -> list:
-    """Sensor-states die als P1-bron in aanmerking komen: alles behalve de eigen."""
+    """Sensor-states die als bron in aanmerking komen: alles behalve de eigen."""
     own = _own_entity_ids(hass)
     return [s for s in hass.states.async_all("sensor") if s.entity_id not in own]
+
+
+def _without_own(hass, values: dict | None) -> tuple[dict, list[str]]:
+    """(voorinvulling zonder eigen SlimHuys-sensoren, uitsluitlijst).
+
+    Voor de stappen met een `EntitySelector` (batterij, zon, laadpaal,
+    warmtepomp, apparaten): de uitsluitlijst gaat naar `exclude_entities`, en
+    een eerder gekozen eigen sensor komt niet meer voorgevuld terug. Blijft
+    zo'n oude keuze toch in de opties staan, dan slaat de push hem over
+    (`_source_getter` in `__init__.py`).
+    """
+    own = _own_entity_ids(hass)
+    cleaned: dict = {}
+    for key, value in (values or {}).items():
+        if isinstance(value, str) and value in own:
+            continue
+        if isinstance(value, list):
+            value = [v for v in value if v not in own]
+        cleaned[key] = value
+    return cleaned, sorted(own)
 
 
 def _detect_dsmr_sensors(hass) -> dict[str, list[str]]:
@@ -428,8 +448,11 @@ def _has_battery_candidates(hass) -> bool:
     batterij-integratie een device_class zet: een Marstek via een RS485-bridge
     publiceert `sensor.…_battery_state_of_charge` met alléén
     `unit_of_measurement: %`, en die viel op de strengere check buiten de boot.
+
+    Eigen SlimHuys-sensoren tellen niet mee: in pull-modus maakt de integratie
+    zelf batterijsensoren aan, en die horen niet terug in de push.
     """
-    for state in hass.states.async_all("sensor"):
+    for state in _p1_candidate_states(hass):
         unit = (state.attributes.get("unit_of_measurement") or "").lower()
         if unit != "%":
             continue
@@ -442,7 +465,7 @@ def _has_battery_candidates(hass) -> bool:
     return False
 
 
-def _battery_schema(defaults: dict | None = None) -> dict:
+def _battery_schema(defaults: dict | None = None, exclude: list[str] | None = None) -> dict:
     """Schema-dict voor de batterij-stap.
 
     Bewust `EntitySelector` in plaats van de `vol.In`-dropdowns die de
@@ -463,7 +486,7 @@ def _battery_schema(defaults: dict | None = None) -> dict:
     def _entity(key, **cfg):
         return (
             vol.Optional(key, description=_prefill(key)),
-            EntitySelector(EntitySelectorConfig(**cfg)),
+            EntitySelector(EntitySelectorConfig(exclude_entities=exclude or [], **cfg)),
         )
 
     schema: dict = {
@@ -565,7 +588,7 @@ SOLAR_TEXT_FIELDS = (
 # scherm minder, want de stap staat standaard uit en is met één klik voorbij.
 
 
-def _solar_schema(defaults: dict | None = None) -> dict:
+def _solar_schema(defaults: dict | None = None, exclude: list[str] | None = None) -> dict:
     """Schema-dict voor de zonnepanelen-stap. Zelfde opzet als _battery_schema."""
     defaults = defaults or {}
 
@@ -581,7 +604,7 @@ def _solar_schema(defaults: dict | None = None) -> dict:
     }
     for key in SOLAR_ENTITY_FIELDS:
         schema[vol.Optional(key, description=_prefill(key))] = EntitySelector(
-            EntitySelectorConfig(domain="sensor")
+            EntitySelectorConfig(domain="sensor", exclude_entities=exclude or [])
         )
     schema[vol.Optional(
         CONF_SOLAR_INTERVAL,
@@ -668,7 +691,7 @@ CHARGER_TEXT_FIELDS = (
 )
 
 
-def _charger_schema(defaults: dict | None = None) -> dict:
+def _charger_schema(defaults: dict | None = None, exclude: list[str] | None = None) -> dict:
     """Schema-dict voor de laadpaal-stap. Zelfde opzet als _solar_schema.
 
     Altijd getoond, standaard uit — zelfde afweging als bij zon: er is geen
@@ -686,7 +709,7 @@ def _charger_schema(defaults: dict | None = None) -> dict:
         value = defaults.get(key)
         schema[vol.Optional(
             key, description={"suggested_value": value} if value else {}
-        )] = EntitySelector(EntitySelectorConfig(domain=domains))
+        )] = EntitySelector(EntitySelectorConfig(domain=domains, exclude_entities=exclude or []))
     # Strings, geen ints: de frontend geeft een keuze als string terug en
     # vergelijkt de bewaarde waarde daar ook als string mee. Met `vol.In([1, 3])`
     # matchte de bewaarde 3 geen enkele optie en stond er niets geselecteerd.
@@ -812,7 +835,7 @@ def _eebus_suggestions(hass) -> dict[str, Any]:
     return {_EEBUS_ROLE_TO_CONF[k]: v for k, v in found.items() if k in _EEBUS_ROLE_TO_CONF}
 
 
-def _heatpump_schema(defaults: dict | None = None) -> dict:
+def _heatpump_schema(defaults: dict | None = None, exclude: list[str] | None = None) -> dict:
     """Schema-dict voor de warmtepomp-stap. Zelfde opzet als _charger_schema.
 
     Altijd getoond, standaard uit: aan een entity is niet te zien dat het een
@@ -837,7 +860,7 @@ def _heatpump_schema(defaults: dict | None = None) -> dict:
         value = defaults.get(key)
         schema[vol.Optional(
             key, description={"suggested_value": value} if value else {}
-        )] = EntitySelector(EntitySelectorConfig(domain=domains))
+        )] = EntitySelector(EntitySelectorConfig(domain=domains, exclude_entities=exclude or []))
     for key in HEATPUMP_TEXT_FIELDS:
         value = defaults.get(key)
         schema[vol.Optional(
@@ -915,7 +938,7 @@ def _mypyllant_suggestions(hass) -> dict[str, list[str]]:
     return {key: found[field] for field, key in HEATPUMP_DAILY_FIELDS if field in found}
 
 
-def _heatpump_daily_schema(defaults: dict | None = None) -> dict:
+def _heatpump_daily_schema(defaults: dict | None = None, exclude: list[str] | None = None) -> dict:
     """Zes optionele multi-selects (sensor-domein), één per payload-veld."""
     defaults = defaults or {}
     schema: dict = {}
@@ -923,7 +946,9 @@ def _heatpump_daily_schema(defaults: dict | None = None) -> dict:
         value = defaults.get(key) or []
         schema[vol.Optional(
             key, description={"suggested_value": value} if value else {}
-        )] = EntitySelector(EntitySelectorConfig(domain="sensor", multiple=True))
+        )] = EntitySelector(EntitySelectorConfig(
+            domain="sensor", multiple=True, exclude_entities=exclude or [],
+        ))
     return schema
 
 
@@ -1242,7 +1267,7 @@ class SlimHuysConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
 
         return self.async_show_form(
             step_id="battery",
-            data_schema=vol.Schema(_battery_schema(user_input or {})),
+            data_schema=vol.Schema(_battery_schema(*_without_own(self.hass, user_input))),
             errors=errors,
         )
 
@@ -1263,7 +1288,7 @@ class SlimHuysConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
 
         return self.async_show_form(
             step_id="solar",
-            data_schema=vol.Schema(_solar_schema(user_input or {})),
+            data_schema=vol.Schema(_solar_schema(*_without_own(self.hass, user_input))),
             errors=errors,
         )
 
@@ -1278,7 +1303,7 @@ class SlimHuysConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
 
         return self.async_show_form(
             step_id="charger",
-            data_schema=vol.Schema(_charger_schema(user_input or {})),
+            data_schema=vol.Schema(_charger_schema(*_without_own(self.hass, user_input))),
             errors=errors,
         )
 
@@ -1536,7 +1561,7 @@ class SlimHuysOptionsFlow(config_entries.OptionsFlow):
         }
         return self.async_show_form(
             step_id="battery",
-            data_schema=vol.Schema(_battery_schema(defaults)),
+            data_schema=vol.Schema(_battery_schema(*_without_own(self.hass, defaults))),
             errors=errors,
         )
 
@@ -1569,7 +1594,7 @@ class SlimHuysOptionsFlow(config_entries.OptionsFlow):
         }
         return self.async_show_form(
             step_id="solar",
-            data_schema=vol.Schema(_solar_schema(defaults)),
+            data_schema=vol.Schema(_solar_schema(*_without_own(self.hass, defaults))),
             errors=errors,
         )
 
@@ -1598,7 +1623,7 @@ class SlimHuysOptionsFlow(config_entries.OptionsFlow):
         }
         return self.async_show_form(
             step_id="charger",
-            data_schema=vol.Schema(_charger_schema(defaults)),
+            data_schema=vol.Schema(_charger_schema(*_without_own(self.hass, defaults))),
             errors=errors,
         )
 
@@ -1641,7 +1666,7 @@ class SlimHuysOptionsFlow(config_entries.OptionsFlow):
                 defaults = {**suggestions, **defaults}
         return self.async_show_form(
             step_id="heatpump",
-            data_schema=vol.Schema(_heatpump_schema(defaults)),
+            data_schema=vol.Schema(_heatpump_schema(*_without_own(self.hass, defaults))),
             errors=errors,
         )
 
@@ -1683,7 +1708,7 @@ class SlimHuysOptionsFlow(config_entries.OptionsFlow):
                 }
         return self.async_show_form(
             step_id="heatpump_daily",
-            data_schema=vol.Schema(_heatpump_daily_schema(defaults)),
+            data_schema=vol.Schema(_heatpump_daily_schema(*_without_own(self.hass, defaults))),
             errors=errors,
         )
 
@@ -1714,6 +1739,8 @@ class SlimHuysOptionsFlow(config_entries.OptionsFlow):
                 entry.options.get(CONF_APPLIANCES, entry.data.get(CONF_APPLIANCES)),
             )
         ) or []
+        cleaned, exclude = _without_own(self.hass, {CONF_APPLIANCES: current})
+        current = cleaned[CONF_APPLIANCES]
         return self.async_show_form(
             step_id="appliances",
             data_schema=vol.Schema({
@@ -1721,6 +1748,7 @@ class SlimHuysOptionsFlow(config_entries.OptionsFlow):
                     CONF_APPLIANCES, description={"suggested_value": current}
                 ): EntitySelector(EntitySelectorConfig(
                     domain="sensor", device_class="power", multiple=True,
+                    exclude_entities=exclude,
                 )),
             }),
             errors=errors,

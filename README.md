@@ -587,6 +587,11 @@ blijft beschikbaar voor maatwerk.
 > nooit een waarde, dus de push wachtte eeuwig. Sensoren van SlimHuys staan
 > nu niet meer in de keuzelijsten, en een eerder gekozen eigen sensor wordt
 > bij het pushen genegeerd (met een waarschuwing in het log).
+>
+> Sinds v1.24.0 geldt dat voor álle push-stappen: batterij, zonnepanelen,
+> laadpaal, warmtepomp (ook de dagcijfers) en apparaten. In pull-modus maakt
+> de integratie zelf batterij- en P1-sensoren aan; die kun je niet meer als
+> bron kiezen, en een oude keuze wordt bij het pushen overgeslagen.
 
 #### Komt er niets binnen? (v1.22.0)
 

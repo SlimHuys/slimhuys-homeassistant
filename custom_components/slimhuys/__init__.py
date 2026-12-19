@@ -462,6 +462,47 @@ async def _async_options_updated(hass: HomeAssistant, entry: ConfigEntry) -> Non
     await hass.config_entries.async_reload(entry.entry_id)
 
 
+def _own_entity_ids(hass: HomeAssistant) -> set[str]:
+    """Entiteiten van deze integratie zelf (prijzen, dagcijfers, pull-sensoren)."""
+    return {
+        e.entity_id for e in er.async_get(hass).entities.values()
+        if e.platform == DOMAIN
+    }
+
+
+def _source_getter(hass: HomeAssistant, entry: ConfigEntry, label: str):
+    """`_get` voor een push: leest options→data, maar nooit een eigen sensor.
+
+    Een sensor van SlimHuys zelf als bron is een kringloop: data van SlimHuys
+    gaat terug naar SlimHuys (in pull-modus maakt de integratie bijvoorbeeld
+    zelf batterijsensoren aan). Zo'n keuze telt als niet ingesteld, met één
+    waarschuwing per sensor in het log. Zie ook `p1_push.drop_own_entities`.
+    """
+    own = _own_entity_ids(hass)
+    warned: set[str] = set()
+
+    def _warn(entity_id: str) -> None:
+        if entity_id not in warned:
+            warned.add(entity_id)
+            _LOGGER.warning(
+                "%s-push: %s is een sensor van SlimHuys zelf en wordt als bron "
+                "genegeerd. Kies via Configureren een andere sensor, of laat het "
+                "veld leeg.",
+                label, entity_id,
+            )
+
+    def _get(key, default=None):
+        value = entry.options.get(key, entry.data.get(key, default))
+        if isinstance(value, str) and value in own:
+            _warn(value)
+            return None
+        return value
+
+    _get.own = own  # type: ignore[attr-defined]
+    _get.warn = _warn  # type: ignore[attr-defined]
+    return _get
+
+
 def _maybe_start_p1_push(hass: HomeAssistant, entry: ConfigEntry) -> None:
     """Subscribe op state-change-events van de gekozen DSMR-sensors.
 
@@ -485,10 +526,7 @@ def _maybe_start_p1_push(hass: HomeAssistant, entry: ConfigEntry) -> None:
 
     # Eigen SlimHuys-sensoren als bron zijn een kringloop (zie
     # `p1_push.drop_own_entities`); die tellen als niet ingesteld.
-    own = {
-        e.entity_id for e in er.async_get(hass).entities.values()
-        if e.platform == DOMAIN
-    }
+    own = _own_entity_ids(hass)
     src, dropped = p1_push.drop_own_entities(
         {key: _get(key) for key in (
             CONF_P1_CONSUMPTION, CONF_P1_DELIVERY,
@@ -804,8 +842,7 @@ def _maybe_start_battery_push(hass: HomeAssistant, entry: ConfigEntry) -> None:
     eigen window: een omvormer publiceert veel trager dan een 1 Hz-P1-bridge,
     dus de ondergrens is 5s in plaats van 1s.
     """
-    def _get(key, default=None):
-        return entry.options.get(key, entry.data.get(key, default))
+    _get = _source_getter(hass, entry, "batterij")
 
     if not _get(CONF_BATTERY_ENABLED, False):
         return
@@ -1094,8 +1131,7 @@ def _maybe_start_solar_push(hass: HomeAssistant, entry: ConfigEntry) -> None:
     staat levert uren geen state-change-event, en zonder tick zou SlimHuys
     het gat niet van een uitgevallen koppeling kunnen onderscheiden.
     """
-    def _get(key, default=None):
-        return entry.options.get(key, entry.data.get(key, default))
+    _get = _source_getter(hass, entry, "zonnepanelen")
 
     if not _get(CONF_SOLAR_ENABLED, False):
         return
@@ -1338,8 +1374,7 @@ def _maybe_start_charger_push(hass: HomeAssistant, entry: ConfigEntry) -> None:
     409-pad: een tweede bron voor dezelfde lader telt nergens dubbel, de API
     bewaart van een laadpaal alleen de laatste staat.
     """
-    def _get(key, default=None):
-        return entry.options.get(key, entry.data.get(key, default))
+    _get = _source_getter(hass, entry, "laadpaal")
 
     if not _get(CONF_CHARGER_ENABLED, False):
         return
@@ -1613,6 +1648,15 @@ def _maybe_start_appliance_push(hass: HomeAssistant, entry: ConfigEntry) -> None
         return
 
     appliances = _resolve_appliances(hass, list(stored))
+    # Geen eigen SlimHuys-sensoren als apparaat (zie `_source_getter`).
+    own = _own_entity_ids(hass)
+    skipped = [a["power_entity"] for a in appliances if a["power_entity"] in own]
+    if skipped:
+        _LOGGER.warning(
+            "Apparaten-push: %s is een sensor van SlimHuys zelf en wordt overgeslagen.",
+            ", ".join(skipped),
+        )
+        appliances = [a for a in appliances if a["power_entity"] not in own]
     if not appliances:
         return
 
@@ -1816,8 +1860,7 @@ def _maybe_start_heatpump_push(hass: HomeAssistant, entry: ConfigEntry) -> None:
     poging per 15 minuten, net als `ambiguous-battery`. Zodra een push weer
     slaagt verdwijnt de melding vanzelf.
     """
-    def _get(key, default=None):
-        return entry.options.get(key, entry.data.get(key, default))
+    _get = _source_getter(hass, entry, "warmtepomp")
 
     if not _get(CONF_HEATPUMP_ENABLED, False):
         return
@@ -1994,8 +2037,7 @@ def _maybe_start_heatpump_daily_push(hass: HomeAssistant, entry: ConfigEntry) ->
     Foutafhandeling als de warmtepomp-push, met dezelfde Reparaties-meldingen
     (zelfde sleutel, zelfde warmtepomp, dus ook dezelfde oorzaak).
     """
-    def _get(key, default=None):
-        return entry.options.get(key, entry.data.get(key, default))
+    _get = _source_getter(hass, entry, "warmtepomp-dagcijfers")
 
     if not _get(CONF_HEATPUMP_ENABLED, False):
         return
@@ -2005,6 +2047,9 @@ def _maybe_start_heatpump_daily_push(hass: HomeAssistant, entry: ConfigEntry) ->
     for field, key in HEATPUMP_DAILY_FIELDS:
         for ref in _get(key) or []:
             entity_id = er.async_resolve_entity_id(ent_reg, ref)
+            if entity_id in _get.own:
+                _get.warn(entity_id)
+                continue
             if not entity_id:
                 _LOGGER.warning(
                     "Warmtepomp-dagcijfers: een gekozen sensor bestaat niet meer (%s); "

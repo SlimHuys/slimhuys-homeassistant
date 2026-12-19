@@ -218,3 +218,65 @@ def test_wizard_has_no_blind_delivery_fallback_and_skips_own_entities():
     start = src.index("def _energy_sensors(hass)")
     end = src.index("def _has_battery_candidates")
     assert 'hass.states.async_all("sensor")' not in src[start:end]
+
+
+# ----- eigen sensoren ook buiten de P1-stap (v1.24.0) -----
+# config_flow.py en __init__.py importeren Home Assistant en zijn hier niet te
+# laden; deze tests bewaken daarom de bron: elke keuzelijst sluit de eigen
+# sensoren uit en elke push leest via de filterende `_source_getter`.
+
+def _func_body(src: str, name: str) -> str:
+    start = src.index(f"def {name}(")
+    nxt = src.find("\ndef ", start + 1)
+    return src[start: nxt if nxt != -1 else len(src)]
+
+
+def test_every_entity_selector_excludes_own_sensors():
+    src = (_DIR / "config_flow.py").read_text()
+    calls = [m.start() for m in re.finditer(r"EntitySelectorConfig\(", src)]
+    calls = [c for c in calls if not src[max(0, c - 30):c].rstrip().endswith("import (")]
+    assert calls, "geen EntitySelectorConfig gevonden"
+    for pos in calls:
+        # Tot de sluitende haak van deze aanroep.
+        depth, i = 0, src.index("(", pos)
+        while True:
+            depth += {"(": 1, ")": -1}.get(src[i], 0)
+            if depth == 0:
+                break
+            i += 1
+        assert "exclude_entities=" in src[pos:i], src[pos:i]
+
+
+def test_schema_callers_strip_own_defaults():
+    src = (_DIR / "config_flow.py").read_text()
+    for fn in ("_battery_schema", "_solar_schema", "_charger_schema",
+               "_heatpump_schema", "_heatpump_daily_schema"):
+        uses = re.findall(rf"{fn}\(([^)]*)\)", src.split(f"def {fn}(", 1)[1])
+        assert uses, fn
+        for args in uses:
+            assert args.startswith("*_without_own(self.hass,"), (fn, args)
+
+
+def test_battery_step_detection_ignores_own_sensors():
+    src = (_DIR / "config_flow.py").read_text()
+    body = _func_body(src, "_has_battery_candidates")
+    assert "_p1_candidate_states(hass)" in body
+    assert 'hass.states.async_all("sensor")' not in body
+
+
+def test_every_push_reads_config_through_source_getter():
+    src = (_DIR / "__init__.py").read_text()
+    for fn in ("_maybe_start_battery_push", "_maybe_start_solar_push",
+               "_maybe_start_charger_push", "_maybe_start_heatpump_push",
+               "_maybe_start_heatpump_daily_push"):
+        body = _func_body(src, fn)
+        assert "_get = _source_getter(hass, entry," in body, fn
+        assert "def _get(key" not in body, fn
+    assert "_own_entity_ids(hass)" in _func_body(src, "_maybe_start_appliance_push")
+    assert "_get.own" in _func_body(src, "_maybe_start_heatpump_daily_push")
+
+
+def test_source_getter_drops_own_string_values():
+    body = _func_body((_DIR / "__init__.py").read_text(), "_source_getter")
+    assert "isinstance(value, str) and value in own" in body
+    assert "return None" in body

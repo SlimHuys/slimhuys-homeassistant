@@ -537,7 +537,7 @@ In stap 4 detecteert de integratie automatisch mogelijke DSMR-sensors
 en biedt dropdowns aan:
 
 - Cumulatief verbruik (kWh)
-- Cumulatieve teruglevering (kWh)
+- Cumulatieve teruglevering (kWh) — optioneel sinds v1.23.0, zie hieronder
 - Huidig vermogen (W of kW — wordt automatisch geconverteerd)
 - Huidige teruglevering (W of kW, optioneel) — nieuw in v1.7.0; stond
   daarvoor altijd op 0 in de push. Werd bij jou al een `_delivery`- of
@@ -575,6 +575,19 @@ ESPHome-DSMR (SlimmeLezer e.d.).
 Wil je toch zelf via een automation pushen? De service `slimhuys.push_reading`
 blijft beschikbaar voor maatwerk.
 
+> **Nooit teruggeleverd? Laat teruglevering leeg** (v1.23.0). Een
+> HomeWizard P1 maakt de sensor `energy_export` niet aan, of zet hem uit, als
+> je meter nog nooit iets heeft teruggeleverd. Laat het veld dan leeg; de push
+> stuurt 0 als teruglevering. Krijg je later zonnepanelen, kies de sensor dan
+> alsnog via **Configureren**. Een uitgeschakelde HomeWizard-sensor zet je aan
+> via de entiteit → Instellingen → Ingeschakeld.
+>
+> Tot v1.23.0 was dit veld verplicht, en vulde de wizard zonder exportsensor
+> blind de tweede kWh-sensor in, soms een sensor van SlimHuys zelf. Die kreeg
+> nooit een waarde, dus de push wachtte eeuwig. Sensoren van SlimHuys staan
+> nu niet meer in de keuzelijsten, en een eerder gekozen eigen sensor wordt
+> bij het pushen genegeerd (met een waarschuwing in het log).
+
 #### Komt er niets binnen? (v1.22.0)
 
 Sinds v1.22.0 zie je onder **Instellingen → Reparaties** waarom de P1-push
@@ -583,7 +596,7 @@ niet aankomt, in plaats van alleen een regel in het debuglog:
 | Melding | Wanneer | Wat te doen |
 |---|---|---|
 | **SlimHuys weigert je P1-metingen** | SlimHuys antwoordt 401/403, of 422 `unpinned-key`: de sleutel is ingetrokken, hoort bij geen huis, is van een gekoppelde app of jouw rol in het huis is viewer. Ook bij een andere 4xx (bijv. een ongeldige meting). De melding toont de HTTP-status en de reden die SlimHuys meegeeft. | Maak op [slimhuys.nl/app/account?tab=api](https://slimhuys.nl/app/account?tab=api) een nieuwe sleutel aan terwijl het juiste huis geselecteerd is en voeg de integratie opnieuw toe, of vraag de eigenaar om schrijfrechten. |
-| **P1-push staat stil: meter-sensoren hebben geen waarde** | Een van de verplichte sensoren (verbruik, teruglevering, vermogen, en tarief 2 als gekozen) is al 10 minuten `unavailable`, `unknown`, geen getal of bestaat niet meer. | Kijk in **Ontwikkelaarshulpmiddelen → Toestanden** en kies zo nodig opnieuw de sensoren via **Configureren** (P1-stap). |
+| **P1-push staat stil: meter-sensoren hebben geen waarde** | Een van de gekozen sensoren (verbruik, vermogen, en teruglevering en tarief 2 als gekozen) is al 10 minuten `unavailable`, `unknown`, geen getal of bestaat niet meer. | Kijk in **Ontwikkelaarshulpmiddelen → Toestanden** en kies zo nodig opnieuw de sensoren via **Configureren** (P1-stap). |
 
 Beide meldingen verdwijnen vanzelf zodra het weer werkt; herladen is niet
 nodig. Bij een geweigerde sleutel probeert de push het nog één keer per 15

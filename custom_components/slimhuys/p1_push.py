@@ -136,3 +136,27 @@ class UnavailableTracker:
         if self.since is None:
             self.since = now
         return now - self.since >= self.grace
+
+
+def drop_own_entities(
+    configured: dict[str, str | None], own: set[str]
+) -> tuple[dict[str, str | None], list[str]]:
+    """Haal sensoren van SlimHuys zelf uit de P1-configuratie.
+
+    Een eigen sensor (bijv. `sensor.slimhuys_…_teruggeleverd_vandaag`) als
+    bron kiezen is een kringloop: die sensor krijgt pas een waarde als de
+    push slaagt, en de push wacht op die waarde. Tot v1.22.0 kon dat gebeuren
+    doordat de wizard bij een ontbrekende exportsensor blind de tweede
+    kWh-sensor voorstelde. Zo'n keuze telt als "niet ingesteld".
+
+    Geeft (opgeschoonde configuratie, weggehaalde entity-id's).
+    """
+    cleaned: dict[str, str | None] = {}
+    dropped: list[str] = []
+    for key, entity_id in configured.items():
+        if entity_id and entity_id in own:
+            cleaned[key] = None
+            dropped.append(entity_id)
+        else:
+            cleaned[key] = entity_id
+    return cleaned, dropped

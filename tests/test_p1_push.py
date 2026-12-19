@@ -159,3 +159,62 @@ def test_init_uses_the_constants_and_cleans_up():
         assert f"translation_key=p1_push.{const}" in src
         # Bij unload ingetrokken, anders blijft een melding na verwijderen staan.
         assert f"p1_push.{const}" in src.split("async_unload_entry", 1)[1]
+
+
+# ----- eigen sensoren en optionele teruglevering (v1.23.0) -----
+
+def test_own_slimhuys_sensor_is_dropped_as_source():
+    # Situatie bij een klant: geen exportsensor van de HomeWizard, en de
+    # wizard zette de eigen dagsensor op teruglevering.
+    own = {"sensor.slimhuys_frank_energie_teruggeleverd_vandaag", "sensor.slimhuys_frank_energie_huidige_prijs"}
+    cfg = {
+        "p1_consumption_sensor": "sensor.p1_meter_energy_import",
+        "p1_delivery_sensor": "sensor.slimhuys_frank_energie_teruggeleverd_vandaag",
+        "p1_power_sensor": "sensor.p1_meter_power",
+        "p1_gas_sensor": None,
+    }
+    cleaned, dropped = p1.drop_own_entities(cfg, own)
+    assert cleaned == {
+        "p1_consumption_sensor": "sensor.p1_meter_energy_import",
+        "p1_delivery_sensor": None,
+        "p1_power_sensor": "sensor.p1_meter_power",
+        "p1_gas_sensor": None,
+    }
+    assert dropped == ["sensor.slimhuys_frank_energie_teruggeleverd_vandaag"]
+
+
+def test_foreign_sensors_are_kept():
+    cfg = {"a": "sensor.p1_meter_energy_export", "b": None}
+    assert p1.drop_own_entities(cfg, set()) == (cfg, [])
+
+
+def _load(name):
+    spec = importlib.util.spec_from_file_location(name, _DIR / f"{name}.py")
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
+def test_no_delivery_sensor_means_zero_delivery():
+    # Zonder teruglevering-sensor is de lijst leeg; de push stuurt dan 0.
+    sensors = _load("p1_sensors")
+    assert sensors.sum_registers([]) == 0
+    assert sensors.sum_registers([None]) is None
+
+
+def test_push_does_not_require_delivery():
+    src = (_DIR / "__init__.py").read_text()
+    assert "if not (enabled and consumption and power):" in src
+    assert "enabled and consumption and delivery and power" not in src
+    assert "p1_push.drop_own_entities(" in src
+
+
+def test_wizard_has_no_blind_delivery_fallback_and_skips_own_entities():
+    src = (_DIR / "config_flow.py").read_text()
+    assert "energy_sensors[1]" not in src
+    assert "vol.Required(CONF_P1_DELIVERY" not in src
+    assert src.count("_optional_sensor(CONF_P1_DELIVERY,") == 2  # setup + opties
+    # De P1-lijsten lezen alleen via de gefilterde bron.
+    start = src.index("def _energy_sensors(hass)")
+    end = src.index("def _has_battery_candidates")
+    assert 'hass.states.async_all("sensor")' not in src[start:end]

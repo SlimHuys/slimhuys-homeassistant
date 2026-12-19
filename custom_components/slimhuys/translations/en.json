@@ -54,7 +54,7 @@
         "description": "Found {energy_count} kWh-sensors and {power_count} W-sensors. Optional 3-phase + gas sensors are auto-detected — leave blank if your meter doesn't expose them.",
         "data": {
           "p1_consumption_sensor": "Total consumption (kWh, cumulative)",
-          "p1_delivery_sensor": "Total delivery (kWh, cumulative)",
+          "p1_delivery_sensor": "Total delivery (kWh, cumulative; optional, leave empty if you never feed back to the grid)",
           "p1_consumption_t2_sensor": "Consumption tariff 2 (kWh, only if your meter has no total)",
           "p1_delivery_t2_sensor": "Returned tariff 2 (kWh, only if your meter has no total)",
           "p1_power_sensor": "Current power (W or kW)",
@@ -166,7 +166,7 @@
         "title": "Push settings",
         "data": {
           "p1_consumption_sensor": "Total consumption (kWh)",
-          "p1_delivery_sensor": "Total delivery (kWh)",
+          "p1_delivery_sensor": "Total delivery (kWh; optional, leave empty if you never feed back to the grid)",
           "p1_consumption_t2_sensor": "Consumption tariff 2 (kWh, only if your meter has no total)",
           "p1_delivery_t2_sensor": "Returned tariff 2 (kWh, only if your meter has no total)",
           "p1_power_sensor": "Current power (W or kW)",

@@ -147,15 +147,33 @@ from .p1_sensors import detect_dsmr_sensors, pick_register
 _LOGGER = logging.getLogger(__name__)
 
 
+def _own_entity_ids(hass) -> set[str]:
+    """Entiteiten van deze integratie zelf (prijzen, dagcijfers, pull-P1).
+
+    Die horen nooit als bron in de P1-push: data van SlimHuys terugsturen naar
+    SlimHuys is een kringloop (zie `p1_push.drop_own_entities`).
+    """
+    return {
+        e.entity_id for e in er.async_get(hass).entities.values()
+        if e.platform == DOMAIN
+    }
+
+
+def _p1_candidate_states(hass) -> list:
+    """Sensor-states die als P1-bron in aanmerking komen: alles behalve de eigen."""
+    own = _own_entity_ids(hass)
+    return [s for s in hass.states.async_all("sensor") if s.entity_id not in own]
+
+
 def _detect_dsmr_sensors(hass) -> dict[str, list[str]]:
     """Naam-patroon-suggesties voor de drie defaults in de dropdowns."""
-    return detect_dsmr_sensors(s.entity_id for s in hass.states.async_all("sensor"))
+    return detect_dsmr_sensors(s.entity_id for s in _p1_candidate_states(hass))
 
 
 def _energy_sensors(hass) -> list[str]:
     """Sensors met unit kWh — voor cumulatief verbruik / teruglevering."""
     out = []
-    for state in hass.states.async_all("sensor"):
+    for state in _p1_candidate_states(hass):
         unit = (state.attributes.get("unit_of_measurement") or "").lower()
         if unit == "kwh":
             out.append(state.entity_id)
@@ -165,7 +183,7 @@ def _energy_sensors(hass) -> list[str]:
 def _power_sensors(hass) -> list[str]:
     """Sensors met unit W / kW — voor huidig vermogen."""
     out = []
-    for state in hass.states.async_all("sensor"):
+    for state in _p1_candidate_states(hass):
         unit = (state.attributes.get("unit_of_measurement") or "").lower()
         device_class = (state.attributes.get("device_class") or "").lower()
         if unit in ("w", "kw") or device_class == "power":
@@ -176,7 +194,7 @@ def _power_sensors(hass) -> list[str]:
 def _voltage_sensors(hass) -> list[str]:
     """Sensors met unit V — voor 3-fase voltage-meting."""
     out = []
-    for state in hass.states.async_all("sensor"):
+    for state in _p1_candidate_states(hass):
         unit = (state.attributes.get("unit_of_measurement") or "").lower()
         device_class = (state.attributes.get("device_class") or "").lower()
         if unit == "v" or device_class == "voltage":
@@ -187,7 +205,7 @@ def _voltage_sensors(hass) -> list[str]:
 def _current_sensors(hass) -> list[str]:
     """Sensors met unit A — voor 3-fase stroom-meting."""
     out = []
-    for state in hass.states.async_all("sensor"):
+    for state in _p1_candidate_states(hass):
         unit = (state.attributes.get("unit_of_measurement") or "").lower()
         device_class = (state.attributes.get("device_class") or "").lower()
         if unit == "a" or device_class == "current":
@@ -202,7 +220,7 @@ def _gas_sensors(hass) -> list[str]:
     device_class, anders telt SlimHuys je waterverbruik als gas.
     """
     out = []
-    for state in hass.states.async_all("sensor"):
+    for state in _p1_candidate_states(hass):
         unit = (state.attributes.get("unit_of_measurement") or "").lower()
         device_class = (state.attributes.get("device_class") or "").lower()
         if device_class == "water":
@@ -1168,7 +1186,10 @@ class SlimHuysConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
         default_delivery, default_delivery_t2 = pick_register(
             suggestions["delivery"], energy_sensors
         )
-        default_delivery = default_delivery or (energy_sensors[1] if len(energy_sensors) > 1 else None)
+        # Geen blinde terugval op "de tweede kWh-sensor" meer: een HomeWizard
+        # zonder ooit teruglevering publiceert geen (of een uitgeschakelde)
+        # `energy_export`, en dan kwam er een willekeurige sensor in te staan.
+        # Leeg is goed: de push stuurt dan 0 als teruglevering.
         default_power = next(
             (s for s in suggestions["power"] if s in power_sensors), None
         ) or (power_sensors[0] if power_sensors else None)
@@ -1177,7 +1198,7 @@ class SlimHuysConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
         if energy_choices and power_choices:
             schema_dict.update({
                 vol.Required(CONF_P1_CONSUMPTION, default=default_consumption or vol.UNDEFINED): vol.In(energy_choices),
-                vol.Required(CONF_P1_DELIVERY, default=default_delivery or vol.UNDEFINED): vol.In(energy_choices),
+                _optional_sensor(CONF_P1_DELIVERY, default_delivery): vol.In(energy_choices),
                 _optional_sensor(CONF_P1_CONSUMPTION_T2, default_consumption_t2): vol.In(energy_choices),
                 _optional_sensor(CONF_P1_DELIVERY_T2, default_delivery_t2): vol.In(energy_choices),
                 vol.Required(CONF_P1_POWER, default=default_power or vol.UNDEFINED): vol.In(power_choices),
@@ -1386,14 +1407,22 @@ class SlimHuysOptionsFlow(config_entries.OptionsFlow):
         current_sensors = _current_sensors(self.hass)
         gas_sensors = _gas_sensors(self.hass)
 
-        current_p1_consumption = get(CONF_P1_CONSUMPTION)
-        current_p1_delivery = get(CONF_P1_DELIVERY)
-        current_p1_power = get(CONF_P1_POWER)
+        # Een eigen SlimHuys-sensor die ooit als bron gekozen is, telt als
+        # niet ingesteld: niet voorinvullen en niet terugzetten in de lijst.
+        own = _own_entity_ids(self.hass)
+
+        def get_source(key):
+            value = get(key)
+            return None if value in own else value
+
+        current_p1_consumption = get_source(CONF_P1_CONSUMPTION)
+        current_p1_delivery = get_source(CONF_P1_DELIVERY)
+        current_p1_power = get_source(CONF_P1_POWER)
 
         # Al ingestelde keuzes erbij, ook als de sensor nu buiten het
         # unit-filter valt — zie `_with_configured`.
-        current_p1_consumption_t2 = get(CONF_P1_CONSUMPTION_T2)
-        current_p1_delivery_t2 = get(CONF_P1_DELIVERY_T2)
+        current_p1_consumption_t2 = get_source(CONF_P1_CONSUMPTION_T2)
+        current_p1_delivery_t2 = get_source(CONF_P1_DELIVERY_T2)
         energy_choices = _with_configured(
             {s: s for s in energy_sensors}, current_p1_consumption, current_p1_delivery,
             current_p1_consumption_t2, current_p1_delivery_t2,
@@ -1401,7 +1430,7 @@ class SlimHuysOptionsFlow(config_entries.OptionsFlow):
         power_choices = _with_configured(
             {s: s for s in power_sensors},
             current_p1_power,
-            *(get(k) for k in (
+            *(get_source(k) for k in (
                 CONF_P1_POWER_L1, CONF_P1_POWER_L2, CONF_P1_POWER_L3,
                 CONF_P1_POWER_RETURNED_L1, CONF_P1_POWER_RETURNED_L2,
                 CONF_P1_POWER_RETURNED_L3, CONF_P1_POWER_RETURNED,
@@ -1409,13 +1438,13 @@ class SlimHuysOptionsFlow(config_entries.OptionsFlow):
         )
         voltage_choices = _with_configured(
             {s: s for s in voltage_sensors},
-            *(get(k) for k in (CONF_P1_VOLTAGE_L1, CONF_P1_VOLTAGE_L2, CONF_P1_VOLTAGE_L3)),
+            *(get_source(k) for k in (CONF_P1_VOLTAGE_L1, CONF_P1_VOLTAGE_L2, CONF_P1_VOLTAGE_L3)),
         )
         current_choices = _with_configured(
             {s: s for s in current_sensors},
-            *(get(k) for k in (CONF_P1_CURRENT_L1, CONF_P1_CURRENT_L2, CONF_P1_CURRENT_L3)),
+            *(get_source(k) for k in (CONF_P1_CURRENT_L1, CONF_P1_CURRENT_L2, CONF_P1_CURRENT_L3)),
         )
-        gas_choices = _with_configured({s: s for s in gas_sensors}, get(CONF_P1_GAS))
+        gas_choices = _with_configured({s: s for s in gas_sensors}, get_source(CONF_P1_GAS))
 
         def safe_default(value, choices):
             return value if value in choices else vol.UNDEFINED
@@ -1431,7 +1460,7 @@ class SlimHuysOptionsFlow(config_entries.OptionsFlow):
         if energy_choices and power_choices:
             schema_dict.update({
                 vol.Required(CONF_P1_CONSUMPTION, default=safe_default(current_p1_consumption, energy_choices)): vol.In(energy_choices),
-                vol.Required(CONF_P1_DELIVERY, default=safe_default(current_p1_delivery, energy_choices)): vol.In(energy_choices),
+                _optional_sensor(CONF_P1_DELIVERY, current_p1_delivery): vol.In(energy_choices),
                 _optional_sensor(CONF_P1_CONSUMPTION_T2, current_p1_consumption_t2): vol.In(energy_choices),
                 _optional_sensor(CONF_P1_DELIVERY_T2, current_p1_delivery_t2): vol.In(energy_choices),
                 vol.Required(CONF_P1_POWER, default=safe_default(current_p1_power, power_choices)): vol.In(power_choices),
@@ -1446,7 +1475,7 @@ class SlimHuysOptionsFlow(config_entries.OptionsFlow):
                     CONF_P1_POWER_L1, CONF_P1_POWER_L2, CONF_P1_POWER_L3,
                     CONF_P1_POWER_RETURNED_L1, CONF_P1_POWER_RETURNED_L2, CONF_P1_POWER_RETURNED_L3,
                     CONF_P1_POWER_RETURNED, CONF_P1_GAS,
-                ) if (v := get(k))
+                ) if (v := get_source(k))
             }
             # Onthoud wélke optionele velden op het scherm stonden: alleen die
             # mag `_cleared` straks leegmaken. Een veld dat er niet was (geen
@@ -1463,6 +1492,7 @@ class SlimHuysOptionsFlow(config_entries.OptionsFlow):
             # moet ze ook echt wissen (zie `_cleared`).
             self._p1_optional_shown = [
                 *self._p1_optional_shown, CONF_P1_CONSUMPTION_T2, CONF_P1_DELIVERY_T2,
+                CONF_P1_DELIVERY,
             ]
 
         return self.async_show_form(

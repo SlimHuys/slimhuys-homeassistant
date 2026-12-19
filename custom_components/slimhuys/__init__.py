@@ -476,11 +476,6 @@ def _maybe_start_p1_push(hass: HomeAssistant, entry: ConfigEntry) -> None:
         return entry.options.get(key, entry.data.get(key, default))
 
     enabled = _get(CONF_P1_ENABLED, False)
-    consumption = _get(CONF_P1_CONSUMPTION)
-    delivery = _get(CONF_P1_DELIVERY)
-    consumption_t2 = _get(CONF_P1_CONSUMPTION_T2)
-    delivery_t2 = _get(CONF_P1_DELIVERY_T2)
-    power = _get(CONF_P1_POWER)
     # Clamp: een entry kan een waarde buiten het schema-bereik bevatten
     # (handmatig bewerkte .storage, of een oudere grens dan de huidige).
     interval = max(
@@ -488,23 +483,57 @@ def _maybe_start_p1_push(hass: HomeAssistant, entry: ConfigEntry) -> None:
         min(MAX_P1_INTERVAL, int(_get(CONF_P1_INTERVAL, DEFAULT_P1_INTERVAL))),
     )
 
-    if not (enabled and consumption and delivery and power):
+    # Eigen SlimHuys-sensoren als bron zijn een kringloop (zie
+    # `p1_push.drop_own_entities`); die tellen als niet ingesteld.
+    own = {
+        e.entity_id for e in er.async_get(hass).entities.values()
+        if e.platform == DOMAIN
+    }
+    src, dropped = p1_push.drop_own_entities(
+        {key: _get(key) for key in (
+            CONF_P1_CONSUMPTION, CONF_P1_DELIVERY,
+            CONF_P1_CONSUMPTION_T2, CONF_P1_DELIVERY_T2, CONF_P1_POWER,
+            CONF_P1_VOLTAGE_L1, CONF_P1_VOLTAGE_L2, CONF_P1_VOLTAGE_L3,
+            CONF_P1_CURRENT_L1, CONF_P1_CURRENT_L2, CONF_P1_CURRENT_L3,
+            CONF_P1_POWER_L1, CONF_P1_POWER_L2, CONF_P1_POWER_L3,
+            CONF_P1_POWER_RETURNED, CONF_P1_POWER_RETURNED_L1,
+            CONF_P1_POWER_RETURNED_L2, CONF_P1_POWER_RETURNED_L3, CONF_P1_GAS,
+        )},
+        own,
+    )
+    if enabled and dropped:
+        _LOGGER.warning(
+            "P1-push: %s is een sensor van SlimHuys zelf en wordt als bron "
+            "genegeerd. Kies via Configureren de sensor van je meter, of laat "
+            "het veld leeg.",
+            ", ".join(dropped),
+        )
+
+    consumption = src[CONF_P1_CONSUMPTION]
+    # Teruglevering is optioneel (v1.23.0): zonder sensor gaat er 0 mee. Een
+    # HomeWizard die nooit heeft teruggeleverd publiceert geen `energy_export`.
+    delivery = src[CONF_P1_DELIVERY]
+    consumption_t2 = src[CONF_P1_CONSUMPTION_T2]
+    delivery_t2 = src[CONF_P1_DELIVERY_T2]
+    power = src[CONF_P1_POWER]
+
+    if not (enabled and consumption and power):
         return
 
-    voltage_l1 = _get(CONF_P1_VOLTAGE_L1)
-    voltage_l2 = _get(CONF_P1_VOLTAGE_L2)
-    voltage_l3 = _get(CONF_P1_VOLTAGE_L3)
-    current_l1 = _get(CONF_P1_CURRENT_L1)
-    current_l2 = _get(CONF_P1_CURRENT_L2)
-    current_l3 = _get(CONF_P1_CURRENT_L3)
-    power_l1 = _get(CONF_P1_POWER_L1)
-    power_l2 = _get(CONF_P1_POWER_L2)
-    power_l3 = _get(CONF_P1_POWER_L3)
-    power_returned = _get(CONF_P1_POWER_RETURNED)
-    power_returned_l1 = _get(CONF_P1_POWER_RETURNED_L1)
-    power_returned_l2 = _get(CONF_P1_POWER_RETURNED_L2)
-    power_returned_l3 = _get(CONF_P1_POWER_RETURNED_L3)
-    gas = _get(CONF_P1_GAS)
+    voltage_l1 = src[CONF_P1_VOLTAGE_L1]
+    voltage_l2 = src[CONF_P1_VOLTAGE_L2]
+    voltage_l3 = src[CONF_P1_VOLTAGE_L3]
+    current_l1 = src[CONF_P1_CURRENT_L1]
+    current_l2 = src[CONF_P1_CURRENT_L2]
+    current_l3 = src[CONF_P1_CURRENT_L3]
+    power_l1 = src[CONF_P1_POWER_L1]
+    power_l2 = src[CONF_P1_POWER_L2]
+    power_l3 = src[CONF_P1_POWER_L3]
+    power_returned = src[CONF_P1_POWER_RETURNED]
+    power_returned_l1 = src[CONF_P1_POWER_RETURNED_L1]
+    power_returned_l2 = src[CONF_P1_POWER_RETURNED_L2]
+    power_returned_l3 = src[CONF_P1_POWER_RETURNED_L3]
+    gas = src[CONF_P1_GAS]
 
     state = hass.data[DOMAIN][entry.entry_id]
     client: SlimHuysClient = state["client"]
@@ -659,6 +688,8 @@ def _maybe_start_p1_push(hass: HomeAssistant, entry: ConfigEntry) -> None:
         c_total = sum_registers([
             _read_energy_kwh(e) for e in (consumption, consumption_t2) if e
         ])
+        # Geen teruglevering ingesteld: lege lijst → 0.0. De server ziet dan
+        # een stand die nooit oploopt, wat klopt bij een huis zonder opwek.
         d_total = sum_registers([
             _read_energy_kwh(e) for e in (delivery, delivery_t2) if e
         ])

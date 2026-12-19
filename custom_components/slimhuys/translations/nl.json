@@ -54,7 +54,7 @@
         "description": "Gevonden: {energy_count} kWh-sensors en {power_count} W-sensors. Optionele 3-fase + gas-sensors worden automatisch gedetecteerd — laat leeg als je meter ze niet exposeert.",
         "data": {
           "p1_consumption_sensor": "Cumulatief verbruik (kWh, totaalstand)",
-          "p1_delivery_sensor": "Cumulatieve teruglevering (kWh, totaalstand)",
+          "p1_delivery_sensor": "Cumulatieve teruglevering (kWh, totaalstand; optioneel, leeg laten als je nooit teruglevert)",
           "p1_consumption_t2_sensor": "Verbruik tarief 2 (kWh, alleen als je meter geen totaalstand heeft)",
           "p1_delivery_t2_sensor": "Teruglevering tarief 2 (kWh, alleen als je meter geen totaalstand heeft)",
           "p1_power_sensor": "Huidig vermogen (W of kW)",
@@ -166,7 +166,7 @@
         "title": "Push-instellingen",
         "data": {
           "p1_consumption_sensor": "Cumulatief verbruik (kWh)",
-          "p1_delivery_sensor": "Cumulatieve teruglevering (kWh)",
+          "p1_delivery_sensor": "Cumulatieve teruglevering (kWh; optioneel, leeg laten als je nooit teruglevert)",
           "p1_consumption_t2_sensor": "Verbruik tarief 2 (kWh, alleen als je meter geen totaalstand heeft)",
           "p1_delivery_t2_sensor": "Teruglevering tarief 2 (kWh, alleen als je meter geen totaalstand heeft)",
           "p1_power_sensor": "Huidig vermogen (W of kW)",
